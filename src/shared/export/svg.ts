@@ -154,7 +154,7 @@ export function renderDrawingGroup(layout: FbLayout, opts: DrawingRenderOpts = {
 /**
  * Sleeving and twist, in MODEL mm: a 4 mm band along the run — a sleeve's in its
  * own colour with a thin dark edge, translucent blue when it has none — a
- * sleeve's callouts — one per cut piece, `SL1.2 PVC tube 5mm BK [7]`, each in
+ * sleeve's callouts — one per cut piece, `SL1.2 PVC tube 5mm BK 160 mm [7]`, each in
  * the box `computeFormboard` reserved for it beside its segment — and a twist's lay length. Shared by the PDF drawing
  * (`renderDrawingGroup`) and the formboard canvas, so both draw the same SVG.
  */

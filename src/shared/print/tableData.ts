@@ -96,14 +96,9 @@ const BOM_SHEET_COLS: Column[] = [
   { key: 'quantity', title: 'Quantity', wMm: 22, align: 'end' }
 ]
 
-/**
- * `'2'` for `ea`; `'350 mm'` / `'≥ 350 mm'` (partial) for `m`; `'—'` if length
- * unknown; `'2 × 160 mm'` for sleeving, which is cut pieces.
- */
+/** `'2'` for `ea`; `'350 mm'` / `'≥ 350 mm'` (partial) for `m`; `'—'` if length unknown. */
 export function bomQuantity(l: BomLine): string {
   if (l.unit === 'ea') return String(l.quantity)
-  // Sleeving is cut pieces: how many, of what length.
-  if (l.pieceLengthMm !== undefined) return `${l.quantity} × ${l.pieceLengthMm == null ? '—' : `${l.pieceLengthMm} mm`}`
   if (l.lengthMm == null) return '—'
   const mm = Math.round(l.lengthMm)
   return l.partialLength ? `≥ ${mm} mm` : `${mm} mm`

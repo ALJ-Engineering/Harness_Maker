@@ -74,7 +74,7 @@ export interface FbTreatment {
   layLengthMm?: number
   /**
    * Sleeving only: one callout per cut piece (per segment), e.g.
-   * `SL1.2 PVC tube 5mm BK [7]` (piece ref, what it is, BOM item), each in the
+   * `SL1.2 PVC tube 5mm BK 160 mm [7]` (piece ref, what it is, cut length, BOM item), each in the
    * text box it is drawn in — model mm, top-left origin — beside its own
    * segment. The board planner keeps blocks off those boxes.
    */
@@ -269,7 +269,9 @@ export function computeFormboard(
     const own = pieces.filter((q) => q.sleeve.id === s.id)
     const pieceCallouts = own.map((q) => {
       const item = bomItemForPiece(bom, q.ref)
-      const text = `${q.ref} ${describeSleeving(s)}${item !== undefined ? ` [${item}]` : ''}`
+      // The BOM line is the part's total metres, so the piece's cut length is printed here.
+      const cut = q.lengthMm != null ? ` ${Math.round(q.lengthMm)} mm` : ''
+      const text = `${q.ref} ${describeSleeving(s)}${cut}${item !== undefined ? ` [${item}]` : ''}`
       const run = p.slice(q.index, q.index + 2)
       // Two sleeves on one run would print their callouts on top of each other: stack them outward.
       let rect = sleeveCalloutRect(run, text)

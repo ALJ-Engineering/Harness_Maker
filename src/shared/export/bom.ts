@@ -31,12 +31,9 @@ export interface BomLine {
   lengthMm: number | null // 'ea' → null; 'm' → Σ of KNOWN contributors in mm, or null if NONE known
   partialLength: boolean // true iff lengthMm is non-null AND ≥1 contributor was unknown (Σ undercounts)
   /**
-   * Sleeving only. A sleeving line is pieces of one part (or one description)
-   * cut to ONE length: `quantity` pieces of `pieceLengthMm` (whole mm; null =
-   * unknown) each, `lengthMm` their total — shown as "2 × 160 mm". `pieceRefs`
-   * names the pieces (`SL1.2`, …; see `sleevePieces`).
+   * Sleeving only: the cut pieces this line's metres go into (`SL1.2`, …; see
+   * `sleevePieces`) — the BOM's Usage, and how a piece's callout finds its item.
    */
-  pieceLengthMm?: number | null
   pieceRefs?: string[]
 }
 
@@ -96,11 +93,11 @@ export interface CutRow {
  * undercount). Lines are keyed by `category|partNumber`; insertion order is
  * preserved; entities without a part reference contribute nothing.
  *
- * Sleeving is the exception both ways: it is listed by CUT PIECE
- * (`sleevePieces`), one line per part and cut length — pieces of the same part
- * cut to the same whole mm share a line, "2 × 160 mm", since a builder cuts
- * pieces, not metres — and a piece with no part is listed all the same, by
- * `describeSleeving` ("PVC tube 5mm BK") with an empty `partNumber`.
+ * Sleeving is bulk like wire — one line per part, the total of its cut pieces
+ * (`sleevePieces`, each rounded to whole mm as its callout prints it); the
+ * piece lengths are on the drawing and the cut list. Unlike the rest, a sleeve
+ * with no part is listed all the same, by `describeSleeving` ("PVC tube 5mm
+ * BK") with an empty `partNumber`.
  */
 export function computeBom(doc: HarnessDocument): BomLine[] {
   const byKey = new Map<string, BomLine>()
@@ -154,12 +151,11 @@ export function computeBom(doc: HarnessDocument): BomLine[] {
   }
   // A cable is one purchased assembly; its jacket cut length is the buyable length.
   for (const cab of doc.cables) add('cable', cab.part, { mm: cab.specifiedLengthMm ?? null })
-  // Sleeving: cut pieces, one line per part (or description) and cut length.
+  // Sleeving is sold by the metre: one line per part (or description), Σ of its pieces.
   for (const p of sleevePieces(doc)) {
     const part = p.sleeve.part?.partNumber ? p.sleeve.part : undefined
     const description = part ? part.description : describeSleeving(p.sleeve)
-    const cut = p.lengthMm == null ? null : Math.round(p.lengthMm)
-    const key = `sleeving|${part ? part.partNumber : `desc:${description}`}|${cut ?? '?'}`
+    const key = `sleeving|${part ? part.partNumber : `desc:${description}`}`
     let line = byKey.get(key)
     if (!line) {
       line = {
@@ -172,14 +168,14 @@ export function computeBom(doc: HarnessDocument): BomLine[] {
         unit: 'm',
         lengthMm: null,
         partialLength: false,
-        pieceLengthMm: cut,
         pieceRefs: []
       }
       byKey.set(key, line)
     }
     line.quantity += 1
     line.pieceRefs!.push(p.ref)
-    if (cut != null) line.lengthMm = (line.lengthMm ?? 0) + cut
+    if (p.lengthMm == null) unknownSeen.set(key, true)
+    else line.lengthMm = (line.lengthMm ?? 0) + Math.round(p.lengthMm)
   }
   // Branch ties are discrete consumables.
   // Loom tape over a bundle: consumed along the bundle's whole run.

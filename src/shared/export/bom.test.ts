@@ -492,7 +492,7 @@ describe('BOM length-based lines (review fixes)', () => {
     expect(tie).toMatchObject({ partNumber: 'TIE-1', unit: 'ea', quantity: 1 })
   })
 
-  it('lists sleeve pieces by part (or description) and cut length: equal pieces share a line', () => {
+  it('lists sleeving in bulk: one line per part (or description), the total of its pieces', () => {
     const d = docWithSegment()
     const sleeve = (id: string, color: string, part?: string): Sleeving => ({
       id,
@@ -506,11 +506,11 @@ describe('BOM length-based lines (review fixes)', () => {
     d.sleeving = [sleeve('a', 'BK'), sleeve('b', 'BK'), sleeve('c', 'RD'), sleeve('d', 'BK', 'PVC-5-BK')]
     const lines = computeBom(d).filter((l) => l.category === 'sleeving')
     expect(
-      lines.map((l) => [l.pieceRefs, l.partNumber, l.description, l.manufacturer, l.quantity, l.pieceLengthMm, l.lengthMm])
+      lines.map((l) => [l.pieceRefs, l.partNumber, l.description, l.manufacturer, l.quantity, l.unit, l.lengthMm])
     ).toEqual([
-      [['SL1', 'SL2'], '', 'PVC tube 5mm BK', undefined, 2, 50, 100],
-      [['SL3'], '', 'PVC tube 5mm RD', undefined, 1, 50, 50],
-      [['SL4'], 'PVC-5-BK', undefined, 'ACME', 1, 50, 50]
+      [['SL1', 'SL2'], '', 'PVC tube 5mm BK', undefined, 2, 'm', 100],
+      [['SL3'], '', 'PVC tube 5mm RD', undefined, 1, 'm', 50],
+      [['SL4'], 'PVC-5-BK', undefined, 'ACME', 1, 'm', 50]
     ])
     expect(bomItemForPiece(computeBom(d), 'SL2')).toBe(lines[0].item)
     expect(bomItemForPiece(computeBom(d), 'SL3')).toBe(lines[1].item)
@@ -535,10 +535,24 @@ describe('BOM length-based lines (review fixes)', () => {
       ['SL1.2', 'seg2', 30]
     ])
     const lines = computeBom(d).filter((l) => l.category === 'sleeving')
-    expect(lines.map((l) => [l.pieceRefs, l.description, l.quantity, l.pieceLengthMm])).toEqual([
-      [['SL1.1'], 'Heat shrink', 1, 40],
-      [['SL1.2'], 'Heat shrink', 1, 30]
+    // Different cut lengths, one part: still one BOM line.
+    expect(lines.map((l) => [l.pieceRefs, l.description, l.quantity, l.lengthMm])).toEqual([
+      [['SL1.1', 'SL1.2'], 'Heat shrink', 2, 70]
     ])
+  })
+
+  it('a piece with no length makes its line an undercount', () => {
+    const d = docWithSegment()
+    d.segments.push({ id: 'ghost', from: { type: 'body', refId: 'c1' }, to: { type: 'body', refId: 'nowhere' } })
+    const sleeve = (id: string, seg: string): Sleeving => ({
+      id,
+      target: { type: 'wire', wireId: 'w1' },
+      span: { segmentIds: [seg] },
+      sleevingType: 'heatshrink'
+    })
+    d.sleeving = [sleeve('a', 'seg1'), sleeve('b', 'ghost')]
+    const line = computeBom(d).find((l) => l.category === 'sleeving')!
+    expect(line).toMatchObject({ pieceRefs: ['SL1', 'SL2'], quantity: 2, lengthMm: 50, partialLength: true })
   })
 
   it('a piece whose segment has no length is listed with no length', () => {
@@ -548,7 +562,7 @@ describe('BOM length-based lines (review fixes)', () => {
       { id: 'b', target: { type: 'wire', wireId: 'w1' }, span: { segmentIds: ['ghost'] }, sleevingType: 'heatshrink' }
     ]
     const line = computeBom(d).find((l) => l.category === 'sleeving')!
-    expect(line).toMatchObject({ pieceRefs: ['SL1'], quantity: 1, pieceLengthMm: null, lengthMm: null, partialLength: false })
+    expect(line).toMatchObject({ pieceRefs: ['SL1'], quantity: 1, lengthMm: null, partialLength: false })
   })
 })
 

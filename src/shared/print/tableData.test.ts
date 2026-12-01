@@ -397,12 +397,12 @@ describe('sleeving in the BOM and cut list', () => {
     return d
   }
 
-  it('the sheet BOM lists pieces as count × length, naming one with no part by its description; Usage names them', () => {
+  it('the sheet BOM lists the total length, naming a sleeve with no part by its description; Usage names the pieces', () => {
     const d = sleeved()
     const sheet = bomSheetTable(d).rows.filter((r) => r.type === 'Sleeving')
     expect(sheet.map((r) => [r.partNumber, r.manufacturer, r.quantity])).toEqual([
-      ['PVC tube 5mm BK', '', '2 × 320 mm'],
-      ['HS-6', 'TE', '1 × 320 mm']
+      ['PVC tube 5mm BK', '', '640 mm'],
+      ['HS-6', 'TE', '320 mm']
     ])
     const page = bomPageTable(d).rows.filter((r) => r.type === 'Sleeving')
     expect(page.map((r) => r.usage)).toEqual(['SL1, SL3', 'SL2'])

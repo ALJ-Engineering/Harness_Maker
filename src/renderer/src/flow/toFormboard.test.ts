@@ -462,7 +462,7 @@ describe('board furniture', () => {
     expect(n.zIndex).toBe(-5)
     const data = n.data as TreatmentsNodeData
     expect(data.svg).toBe(renderTreatments(layout.treatments))
-    expect(data.svg).toContain('>SL1 PVC tube 5mm BK [1]</text>')
+    expect(data.svg).toContain('>SL1 PVC tube 5mm BK 320 mm [1]</text>')
     expect(n.position).toEqual({ x: data.x, y: data.y })
     // The box holds the callout.
     const r = layout.treatments[0].callouts![0].rect

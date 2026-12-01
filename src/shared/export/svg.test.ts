@@ -608,14 +608,14 @@ describe('sleeve callout', () => {
   }
   const callout = (d: HarnessDocument) => computeFormboard(d).treatments[0].callouts![0]
 
-  it('names the sleeve by ref, description and BOM item, and the PDF prints it', () => {
+  it('names the sleeve by ref, description, cut length and BOM item, and the PDF prints it', () => {
     const d = sleevedRun({ x: 0, y: 0 }, { x: 100, y: 0 })
-    expect(callout(d).text).toBe('SL1 PVC tube 5mm BK [1]')
+    expect(callout(d).text).toBe('SL1 PVC tube 5mm BK 100 mm [1]')
     d.sleeving[0].part = { partNumber: 'PVC-5-BK' }
-    expect(callout(d).text).toBe('SL1 PVC tube 5mm BK [1]')
+    expect(callout(d).text).toBe('SL1 PVC tube 5mm BK 100 mm [1]')
     const svg = renderDrawingGroup(computeFormboard(d))
     expect(svg).toContain('class="treatment-label treatment-label--sleeving"')
-    expect(svg).toContain('>SL1 PVC tube 5mm BK [1]</text>')
+    expect(svg).toContain('>SL1 PVC tube 5mm BK 100 mm [1]</text>')
   })
 
   it('sits a quarter of the way along, below a level run and right of a vertical one', () => {
@@ -684,8 +684,9 @@ describe('sleeve callouts per piece', () => {
       { id: 'sl', target: { type: 'bundle', bundleId: 'x' }, span: { segmentIds: ['s1', 's2'] }, sleevingType: 'pvc', size: '5mm', color: 'BK' }
     ]
     const [first, second] = computeFormboard(d).treatments[0].callouts!
-    expect(first.text).toBe('SL1.1 PVC tube 5mm BK [1]')
-    expect(second.text).toBe('SL1.2 PVC tube 5mm BK [2]')
+    // Each piece carries its own cut length; both are the one bulk BOM line.
+    expect(first.text).toBe('SL1.1 PVC tube 5mm BK 100 mm [1]')
+    expect(second.text).toBe('SL1.2 PVC tube 5mm BK 200 mm [1]')
     // Level s1: below it, a quarter along (x = 25). Upright s2: right of it, a quarter down (y = 50).
     expect(first.rect.x + first.rect.w / 2).toBeCloseTo(25, 6)
     expect(first.rect.y).toBeCloseTo(SLEEVE_CALLOUT_GAP, 6)
