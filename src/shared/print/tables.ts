@@ -1,4 +1,4 @@
-import { fmt, fitText, svgText, PT, estimateTextWidthMm } from './text'
+import { fmt, fitText, svgText, PT, estimateTextWidthMm, wrapAll } from './text'
 import { strokeForColor } from '../model/colors'
 
 export interface Column {
@@ -8,7 +8,10 @@ export interface Column {
   align?: 'start' | 'end'
 }
 
-/** A table cell: plain text, or an object with optional colour swatch / wrapped lines. */
+/**
+ * A table cell: plain text, or an object with optional colour swatch / explicit
+ * lines. Every line is further wrapped to the column width when rendered.
+ */
 export type Cell = string | { text: string; swatch?: string; lines?: string[] }
 
 export type Row = Record<string, Cell>
@@ -36,7 +39,7 @@ const cellText = (c: Cell): string => (typeof c === 'string' ? c : c.text)
 
 /**
  * Widens each column named in `keys` so its title and every cell fit at
- * `style` without an ellipsis. A column is never narrowed below its own `wMm`.
+ * `style` on one line. A column is never narrowed below its own `wMm`.
  * Only plain-text columns: a swatch's extra 5 mm is not counted.
  */
 export function fitColumns(cols: Column[], rows: Row[], style: TableStyle, keys: string[]): Column[] {
@@ -49,14 +52,26 @@ export function fitColumns(cols: Column[], rows: Row[], style: TableStyle, keys:
   })
 }
 
-/** Resolves a cell to its display lines (max 2). */
-const cellLines = (c: Cell): string[] =>
-  typeof c === 'string' ? [c] : c.lines?.length ? c.lines.slice(0, 2) : [c.text]
+/** Width a colour swatch takes from the start of its cell's text, in mm. */
+const SWATCH_W = 5
 
-/** Row height: base `rowH`, or `rowH + fontMm*1.25` if any cell wraps to 2 lines. */
+/** Text width left in `col` for `cell` at `style`: padding and any swatch taken off. */
+const textRoom = (cell: Cell, col: Column, style: TableStyle): number =>
+  col.wMm - 2 * style.pad - (typeof cell === 'object' && cell.swatch ? SWATCH_W : 0)
+
+/**
+ * A cell's display lines, word-wrapped to its column so nothing is clipped with
+ * an ellipsis — a long part number or description takes more lines instead.
+ */
+function cellLines(cell: Cell, col: Column, style: TableStyle): string[] {
+  const given = typeof cell === 'string' ? [cell] : cell.lines?.length ? cell.lines : [cell.text]
+  return given.flatMap((ln) => wrapAll(ln, style.fontMm, textRoom(cell, col, style)))
+}
+
+/** Row height: base `rowH`, plus `fontMm*1.25` per extra line of its tallest cell. */
 export function rowHeight(row: Row, cols: Column[], style: TableStyle): number {
-  const n = Math.max(1, ...cols.map((c) => cellLines(row[c.key] ?? '').length))
-  return n === 1 ? style.rowH : style.rowH + style.fontMm * 1.25
+  const n = Math.max(1, ...cols.map((c) => cellLines(row[c.key] ?? '', c, style).length))
+  return style.rowH + (n - 1) * style.fontMm * 1.25
 }
 
 /**
@@ -137,21 +152,19 @@ export function renderTable(
         `<rect x="${fmt(cx)}" y="${fmt(cy)}" width="${fmt(c.wMm)}" height="${fmt(h)}" fill="#fff" stroke="#444" stroke-width="0.25"/>`
       )
       let tx = cx + style.pad
-      let avail = c.wMm - 2 * style.pad
       const swatch = typeof cell === 'object' ? cell.swatch : undefined
       if (swatch) {
         parts.push(
           `<rect x="${fmt(tx)}" y="${fmt(cy + h / 2 - 1.2)}" width="4" height="2.4" fill="${strokeForColor(swatch)}" stroke="#333" stroke-width="0.2"/>`
         )
-        tx += 5
-        avail -= 5
+        tx += SWATCH_W
       }
-      const lines = cellLines(cell)
+      const lines = cellLines(cell, c, style)
       lines.forEach((ln, i) => {
         const ly = lines.length === 1 ? baseline(cy, h) : cy + style.pad + style.fontMm * (0.9 + i * 1.25)
         const anchorX = c.align === 'end' ? cx + c.wMm - style.pad : tx
         parts.push(
-          svgText(anchorX, ly, fitText(ln, style.fontMm, avail), {
+          svgText(anchorX, ly, ln, {
             size: style.fontMm,
             fill: '#111',
             anchor: c.align === 'end' ? 'end' : undefined
