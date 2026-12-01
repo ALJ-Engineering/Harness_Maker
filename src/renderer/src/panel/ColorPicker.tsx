@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isKnownColor, searchColors } from '@shared/model/colors'
-import { screenStroke } from '../flow/screenColors'
+import { strokeForColor } from '@shared/model/colors'
 import type { ThemeName } from '../useTheme'
 
 /**
@@ -123,7 +123,7 @@ export function ColorPicker({
               }}
               onMouseEnter={() => setHi(i)}
             >
-              <span className="pf__swatch" style={{ background: screenStroke(c.code, theme) }} />
+              <span className="pf__swatch" style={{ background: strokeForColor(c.code) }} />
               <span className="pp__pn">{c.code}</span>
               <span className="pp__desc">{c.name}</span>
             </li>

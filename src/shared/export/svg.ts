@@ -1,7 +1,7 @@
 import type { HarnessDocument, Vec2 } from '../model/schema'
 import type { FbLayout, FbTreatment } from '../model/formboard'
 import { computeFormboard, lengthLabel, labelDisplayText, LABEL_FONT, MIN_FONT, BODY_DOT_R } from '../model/formboard'
-import { strokeForColor } from '../model/colors'
+import { needsEdge, strokeForColor, WIRE_EDGE } from '../model/colors'
 
 /**
  * Render the harness to a standalone, print-ready SVG string.
@@ -75,6 +75,11 @@ export function renderDrawingGroup(layout: FbLayout, opts: DrawingRenderOpts = {
     } else {
       // Single wire — coloured
       const stroke = seg.colour ? strokeForColor(seg.colour) : '#bbb'
+      // A white wire gets a thin dark outline so it shows on white paper.
+      if (needsEdge(stroke))
+        parts.push(
+          `<path class="segment-edge" d="M ${ax} ${ay} L ${bx} ${by}" stroke="${WIRE_EDGE}" stroke-width="${f(1.6)}" fill="none" stroke-linecap="round"/>`
+        )
       parts.push(
         `<path class="segment" d="M ${ax} ${ay} L ${bx} ${by}" stroke="${stroke}" stroke-width="${f(1)}" fill="none" stroke-linecap="round"/>`
       )

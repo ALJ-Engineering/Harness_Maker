@@ -115,7 +115,7 @@ export type FlowNode =
  * `theme` rides along in each wire edge's `data` for one reason: React Flow
  * re-renders an edge when its data, selection or the viewport changes — NOT
  * when an unrelated DOM attribute flips. `WireEdge` picks its stroke with
- * `screenStroke(base, theme)`, so without this a theme toggle would leave every
+ * `screenWire(base, theme)`, so without this a theme toggle would leave every
  * wire showing the previous theme's colours until a pan, zoom or click forced a
  * repaint. Threading it through the projection makes a toggle a data change,
  * which React Flow already reacts to — no remount, and the viewport survives.

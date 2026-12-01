@@ -104,6 +104,14 @@ describe('documentToSvg — formboard segments', () => {
     expect(svg).toContain('100 mm')
   })
 
+  it('a white wire is drawn white with a dark outline under it; a red one has none', () => {
+    expect(documentToSvg(routedWireDoc())).not.toContain('segment-edge')
+    const d = routedWireDoc()
+    d.wires[0].color = { base: 'WH' }
+    const svg = documentToSvg(d)
+    expect(svg).toMatch(/class="segment-edge"[^>]*stroke="#666"[\s\S]*class="segment"[^>]*stroke="#ffffff"/)
+  })
+
   it('a doc where two wires share a segment contains segment--bundle', () => {
     const svg = documentToSvg(bundleWireDoc())
     expect(svg).toContain('segment--bundle')

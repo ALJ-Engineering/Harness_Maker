@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { EdgeLabelRenderer, getStraightPath, type EdgeProps } from '@xyflow/react'
 import type { Id } from '@shared/model/schema'
 import type { RescaleEnd, RescaleResult } from '@shared/model/rescale'
+import { needsEdge, WIRE_EDGE } from '@shared/model/colors'
 import { strokeForColor } from './toFlow'
 import { lengthLabel } from '@shared/model/formboard'
 import { useHarnessStore } from '../store'
@@ -82,6 +83,9 @@ export function FormboardSegmentEdge(props: EdgeProps): React.JSX.Element {
           d={path}
           style={{ stroke: '#fb8c00', strokeWidth: strokeWidth + 6, fill: 'none', opacity: 0.4 }}
         />
+      )}
+      {!isBundle && needsEdge(stroke) && (
+        <path d={path} style={{ stroke: WIRE_EDGE, strokeWidth: strokeWidth + 1.5, fill: 'none' }} />
       )}
       {/* Primary path — keeps the React Flow class so selection halo applies */}
       <path

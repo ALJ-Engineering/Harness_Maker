@@ -23,7 +23,6 @@
   --bundle: #b9bcc2;
   --bundle-end: #8d9198;
   --sheet-line: #3a3e47;
-  --wire-black: #e8e9ec;
 
   /* Severity + accent: identical in both themes. */
   --sev-error: #f0565a;
@@ -87,7 +86,6 @@
   --bundle: #8d9198;
   --bundle-end: #5a5e66;
   --sheet-line: #b9b9b3;
-  --wire-black: #1a1b1e;
 
   --sev-error-text: #b71c1c;
   --sev-warning-text: #8a6100;

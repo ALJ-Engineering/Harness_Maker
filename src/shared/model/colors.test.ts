@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { strokeForColor, colorName, IEC_COLORS, isKnownColor, searchColors } from './colors'
+import { strokeForColor, needsEdge, colorName, IEC_COLORS, isKnownColor, searchColors } from './colors'
 
 describe('strokeForColor', () => {
   it('maps a known IEC abbreviation to its hex (case-insensitive)', () => {
@@ -88,5 +88,11 @@ describe('searchColors', () => {
 
   it('has no rows for a hex value (it is committed as typed)', () => {
     expect(codes('#ff0000')).toEqual([])
+  })
+})
+
+describe('needsEdge', () => {
+  it('outlines white only among the IEC colours', () => {
+    expect(IEC_COLORS.filter((c) => needsEdge(strokeForColor(c.code))).map((c) => c.code)).toEqual(['WH'])
   })
 })

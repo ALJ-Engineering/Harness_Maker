@@ -4,7 +4,7 @@ import { useHarnessStore, wiresOnBodies } from '../store'
 import { describeEndpoint } from '../flow/toFlow'
 import { SLEEVING_TYPE_LABEL, describeSleeving, sleevingRef } from '@shared/model/describe'
 import { sleevePieces } from '@shared/export/bom'
-import { screenStroke } from '../flow/screenColors'
+import { strokeForColor } from '@shared/model/colors'
 import type { ThemeName } from '../useTheme'
 import { newId } from '@shared/model/ids'
 import type {
@@ -461,7 +461,7 @@ function SegmentInfo({
                   <td>
                     <span
                       className="pf__swatch"
-                      style={{ background: screenStroke(w?.color.base ?? 'GY', theme) }}
+                      style={{ background: strokeForColor(w?.color.base ?? 'GY') }}
                     />{' '}
                     {colour}
                   </td>
@@ -558,7 +558,7 @@ function WireEditor({
 
       <Field label="Colour (IEC)">
         <span className="pf__colorrow">
-          <span className="pf__swatch" style={{ background: screenStroke(wire.color.base, theme) }} />
+          <span className="pf__swatch" style={{ background: strokeForColor(wire.color.base) }} />
           <ColorPicker
             value={wire.color.base}
             theme={theme}
@@ -587,7 +587,7 @@ function WireEditor({
             <span className="pf__chips">
               {stripes.map((code, i) => (
                 <span key={code} className="pf__chip" title={colorName(code)}>
-                  <span className="pf__swatch" style={{ background: screenStroke(code, theme) }} />
+                  <span className="pf__swatch" style={{ background: strokeForColor(code) }} />
                   {code}
                   <button
                     className="pf__chip-del"
@@ -1331,7 +1331,7 @@ function SleevingEditor({
       </Field>
       <Field label="Colour (IEC)">
         <span className="pf__colorrow">
-          {sl.color && <span className="pf__swatch" style={{ background: screenStroke(sl.color, theme) }} />}
+          {sl.color && <span className="pf__swatch" style={{ background: strokeForColor(sl.color) }} />}
           <ColorPicker
             value={sl.color ?? ''}
             theme={theme}

@@ -12,7 +12,7 @@ const IEC_STROKE: Record<string, string> = {
   BU: '#1565c0',
   VT: '#6a1b9a',
   GY: '#777',
-  WH: '#9e9e9e',
+  WH: '#ffffff', // drawn with WIRE_EDGE around it (`needsEdge`) so it shows on white paper
   PK: '#ec407a',
   // Protective-earth / chassis ground (IEC 60757, EN 50525). Mandatory on EV /
   // battery systems; a single stroke can't show both tones, so approximate green.
@@ -29,6 +29,25 @@ const HEX_RE = /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/
 export function strokeForColor(base: string): string {
   if (base.startsWith('#')) return HEX_RE.test(base) ? base : '#555'
   return IEC_STROKE[base.toUpperCase()] ?? '#555'
+}
+
+/** Relative luminance of a `#rgb`/`#rrggbb` colour, sRGB channels 0–1, unweighted by gamma. */
+export function relativeLuminance(hex: string): number {
+  const h = hex.replace('#', '')
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h
+  const n = parseInt(full, 16)
+  const r = ((n >> 16) & 255) / 255
+  const g = ((n >> 8) & 255) / 255
+  const b = (n & 255) / 255
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/** The thin outline drawn under a near-white wire. */
+export const WIRE_EDGE = '#666'
+
+/** A near-white stroke (white wire) that would vanish on white paper without an outline. */
+export function needsEdge(stroke: string): boolean {
+  return relativeLuminance(stroke) > 0.85
 }
 
 /** IEC 60757 colour-abbreviation → human-readable name, for table display. */
