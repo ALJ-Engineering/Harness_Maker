@@ -38,6 +38,9 @@ const num = { type: 'number' } as const
 const object = (properties: Record<string, object>, required: string[] = []) =>
   ({ type: 'object', properties, ...(required.length ? { required } : {}), additionalProperties: false }) as const
 
+const wireRef = object({ from: string, to: string }, ['from', 'to'])
+const fraction = { type: 'number', minimum: 0, maximum: 1 }
+
 /** The `apply_ops` grammar as JSON Schema — `src/cli/ops.ts` `SPECS`, op by op. */
 export const OP_SCHEMAS: Record<OpName, ReturnType<typeof object>> = {
   place: object(
@@ -66,7 +69,17 @@ export const OP_SCHEMAS: Record<OpName, ReturnType<typeof object>> = {
   cavity: object({ at: string, status: { enum: ['empty', 'plugged', 'populated'] }, plugPartNumber: string }, ['at', 'status']),
   'set-wire': object({ from: string, to: string, color: string, partNumber: string }, ['from', 'to']),
   unwire: object({ from: string, to: string }, ['from', 'to']),
-  remove: object({ ref: string }, ['ref'])
+  remove: object({ ref: string }, ['ref']),
+  twist: object(
+    {
+      wires: { type: 'array', minItems: 2, items: wireRef },
+      layLengthMm: { type: 'number', exclusiveMinimum: 0 },
+      startFraction: fraction,
+      endFraction: fraction
+    },
+    ['wires']
+  ),
+  untwist: object({ wires: { type: 'array', minItems: 1, items: wireRef } }, ['wires'])
 }
 
 /** The `edit_layout` grammar — `LAYOUT_SPECS` in the renderer's tools. */
@@ -141,7 +154,9 @@ Ends are named by designator: "X1:7" (cavity 7 of connector X1), "SP1" / "T1" (a
 - cavity {at: "X1:3", status: empty|plugged|populated, plugPartNumber? (plugged only)}
 - set-wire {from, to, color?, partNumber?} — a plain wire, not a cable core
 - unwire {from, to}
-- remove {ref: a designator or a cable name} — a body takes its wires with it`,
+- remove {ref: a designator or a cable name} — a body takes its wires with it
+- twist {wires: [{from, to}, …] (2+ plain wires), layLengthMm?, startFraction?, endFraction?} — over the wires' shared routed run (empty until they are routed); cable cores are twisted by their cable record
+- untwist {wires: [{from, to}, …]} — removes the one twist holding all of them`,
     inputSchema: object({ ops: batchOf(OP_SCHEMAS) }, ['ops'])
   },
   {

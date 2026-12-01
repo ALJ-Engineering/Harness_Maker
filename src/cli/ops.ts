@@ -18,6 +18,11 @@ export type Op =
   | { op: 'set-wire'; from: string; to: string; color?: string; partNumber?: string }
   | { op: 'unwire'; from: string; to: string }
   | { op: 'remove'; ref: string }
+  | { op: 'twist'; wires: WireRef[]; layLengthMm?: number; startFraction?: number; endFraction?: number }
+  | { op: 'untwist'; wires: WireRef[] }
+
+/** A plain wire named by its two ends, as `set-wire` / `unwire` name it. */
+export type WireRef = { from: string; to: string }
 
 export type OpName = Op['op']
 
@@ -54,6 +59,21 @@ const cores: Check = (v) => {
   return null
 }
 
+const wireRefs =
+  (min: number): Check =>
+  (v) => {
+    if (!Array.isArray(v) || v.length < min) return `must be an array of at least ${min} { from, to }`
+    const each = obj({ from: [true, str], to: [true, str] })
+    for (let i = 0; i < v.length; i++) {
+      const e = each(v[i])
+      if (e) return `[${i}] ${e}`
+    }
+    return null
+  }
+const positive: Check = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? null : 'must be a number > 0')
+const fraction: Check = (v) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? null : 'must be a number from 0 to 1'
+
 function checkFields(v: Rec, fields: Record<string, FieldSpec>): string | null {
   for (const k of Object.keys(v)) if (!(k in fields)) return `unknown field '${k}'`
   for (const [k, [required, check]] of Object.entries(fields)) {
@@ -85,7 +105,9 @@ export const SPECS: Record<OpName, Record<string, FieldSpec>> = {
   cavity: { at: [true, str], status: [true, oneOf('empty', 'plugged', 'populated')], plugPartNumber: [false, str] },
   'set-wire': { from: [true, str], to: [true, str], color: [false, str], partNumber: [false, str] },
   unwire: { from: [true, str], to: [true, str] },
-  remove: { ref: [true, str] }
+  remove: { ref: [true, str] },
+  twist: { wires: [true, wireRefs(2)], layLengthMm: [false, positive], startFraction: [false, fraction], endFraction: [false, fraction] },
+  untwist: { wires: [true, wireRefs(1)] }
 }
 
 /** Shape-check a JSON batch (an array of ops). Semantics are `applyOps`'s job. */

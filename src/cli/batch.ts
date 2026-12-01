@@ -2,13 +2,14 @@ import type { Endpoint, Gauge, HarnessDocument, Id, Vec2, WireColor } from '@sha
 import { allDesignators } from '@shared/model/designators'
 import { natCompare } from '@shared/model/anchors'
 import { sameEndpoint } from '@shared/model/endpoints'
+import { isSpanContiguous, twistSpanSegments } from '@shared/model/treatments'
 import { refOf, type LibraryPart, type PartKind } from '@shared/parts/librarySchema'
 import { useHarnessStore } from '../renderer/src/store'
 import type { LibraryContext } from './libraryContext'
 import { incompleteReasons } from './rails'
 import { endpointOf, parseEndRef, resolveEndRef } from './refs'
 import { arrangeSchematic } from './arrange'
-import type { Op } from './ops'
+import type { Op, WireRef } from './ops'
 
 /**
  * Run an ops batch through the store singleton on whatever document it holds,
@@ -114,6 +115,10 @@ class Batch {
         return this.unwire(op)
       case 'remove':
         return this.remove(op)
+      case 'twist':
+        return this.twist(op)
+      case 'untwist':
+        return this.untwist(op)
       default:
         return [`unknown op '${(op as { op: string }).op}'`]
     }
@@ -210,7 +215,14 @@ class Batch {
   }
 
   /** The one wire between two ends (either direction); zero or several is refused. */
-  private oneWire(from: string, to: string, checkConnectors: boolean): Resolved<Id> {
+  private oneWire(
+    from: string,
+    to: string,
+    checkConnectors: boolean,
+    // A core's colour/gauge/part come from the cable record; editing one wire would contradict it.
+    onCore: (what: string, cable: string) => string = (what, cable) =>
+      `the wire ${from} → ${to} is ${what} of cable ${cable}; edit the cable (remove ${cable} and add it again)`
+  ): Resolved<Id> {
     const r = this.ends([from, to], checkConnectors)
     if ('errors' in r) return r
     const [a, b] = r.ok
@@ -225,8 +237,7 @@ class Batch {
     const cable = S().doc.cables.find((c) => c.id === w.cableId || c.shield?.drainWireId === w.id)
     if (cable) {
       const what = cable.shield?.drainWireId === w.id ? 'the drain' : `core ${w.coreName ?? '?'}`
-      // A core's colour/gauge/part come from the cable record; editing one wire would contradict it.
-      return { errors: [`the wire ${from} → ${to} is ${what} of cable ${cable.name}; edit the cable (remove ${cable.name} and add it again)`] }
+      return { errors: [onCore(what, cable.name)] }
     }
     return { ok: w.id }
   }
@@ -493,6 +504,77 @@ class Batch {
       d.sleeving = d.sleeving.filter((s) => !(s.target.type === 'cable' && s.target.cableId === cab.id))
     })
     this.summary.push(`removed cable ${op.ref} and its ${wireIds.length} wire(s)`)
+    return []
+  }
+
+  /** Resolve each `{from, to}` to its plain wire; a wire named twice is refused. Twists touch no connector. */
+  private wireList(refs: WireRef[]): Resolved<Id[]> {
+    const ids: Id[] = []
+    const errors: string[] = []
+    for (const r of refs) {
+      const w = this.oneWire(r.from, r.to, false, (what, cable) =>
+        `the wire ${r.from} → ${r.to} is ${what} of cable ${cable}; a cable's cores are twisted by its record (twistedPair / pair)`
+      )
+      if ('errors' in w) errors.push(...w.errors)
+      else if (ids.includes(w.ok)) errors.push(`the wire ${r.from} → ${r.to} is named twice`)
+      else ids.push(w.ok)
+    }
+    return errors.length ? { errors } : { ok: ids }
+  }
+
+  /**
+   * `twist` — the app's "+ Twist": the span is the wires' shared routed run (`twistSpanSegments`),
+   * left empty while any of them is unrouted (it fills in once they are routed on the formboard).
+   * Refused: a wire already in a twist, routed wires with no shared run, a run that is not one
+   * contiguous stretch, and fractions without a span (or start not before end on one segment).
+   */
+  private twist(op: Extract<Op, { op: 'twist' }>): string[] {
+    const r = this.wireList(op.wires)
+    if ('errors' in r) return r.errors
+    const ids = r.ok
+    const doc = S().doc
+    const named = (id: Id) => {
+      const i = ids.indexOf(id)
+      return `${op.wires[i].from} → ${op.wires[i].to}`
+    }
+    const taken = ids.filter((id) => doc.twists.some((t) => t.wireIds.includes(id)))
+    if (taken.length) return taken.map((id) => `the wire ${named(id)} is already in a twist; untwist it first`)
+    const routed = ids.filter((id) => doc.wireRoutes.some((x) => x.wireId === id && x.path.length > 0))
+    const span = twistSpanSegments(doc, ids)
+    if (routed.length === ids.length && span.length === 0) return [`the wires share no routed run; nothing to twist along`]
+    if (!isSpanContiguous(doc, span)) return [`the wires' shared run is not one contiguous stretch; twist them where they run together`]
+    const hasFractions = op.startFraction !== undefined || op.endFraction !== undefined
+    if (hasFractions && span.length === 0) return [`startFraction/endFraction need a span; the wires are not routed yet`]
+    if (span.length === 1 && (op.startFraction ?? 0) >= (op.endFraction ?? 1))
+      return [`startFraction ${op.startFraction ?? 0} must be before endFraction ${op.endFraction ?? 1} on a one-segment span`]
+    const id = S().addTwist(ids, span)
+    if (id === null) return [`the store refused the twist`]
+    if (op.layLengthMm !== undefined || hasFractions) {
+      S().applyEdit((d) => {
+        const tw = d.twists.find((t) => t.id === id)!
+        if (op.startFraction !== undefined) tw.span.startFraction = op.startFraction
+        if (op.endFraction !== undefined) tw.span.endFraction = op.endFraction
+        if (op.layLengthMm !== undefined) tw.layLengthMm = op.layLengthMm
+      })
+    }
+    this.summary.push(
+      `twisted ${ids.map(named).join(', ')}` +
+        (span.length ? ` over ${span.length} segment(s)` : ' (not routed yet: the span fills in once they are)') +
+        (op.layLengthMm !== undefined ? `, lay length ${op.layLengthMm} mm` : '')
+    )
+    return []
+  }
+
+  /** `untwist` — remove the one twist that holds every named wire. */
+  private untwist(op: Extract<Op, { op: 'untwist' }>): string[] {
+    const r = this.wireList(op.wires)
+    if ('errors' in r) return r.errors
+    const hits = S().doc.twists.filter((t) => r.ok.every((id) => t.wireIds.includes(id)))
+    const names = op.wires.map((w) => `${w.from} → ${w.to}`).join(', ')
+    if (hits.length === 0) return [`no twist holds ${names}`]
+    if (hits.length > 1) return [`${hits.length} twists hold ${names}; name more of its wires`]
+    S().removeTwist(hits[0].id)
+    this.summary.push(`removed the twist of ${hits[0].wireIds.length} wires holding ${names}`)
     return []
   }
 }

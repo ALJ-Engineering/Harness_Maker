@@ -140,6 +140,26 @@ splice/terminal designator:
 ]
 ```
 
+| Operation  | Fields                                                                                   |
+|------------|------------------------------------------------------------------------------------------|
+| `place`    | `kind` (connector, terminal, splice), `partNumber`, `designator?`, `landsOn?` (terminal)  |
+| `wire`     | `from`, `to`, `partNumber`, `color` (`GN` or `GN/YE`), `gauge?`                           |
+| `cable`    | `partNumber`, `name`, `cores: [{core, from, to}]`, `drain?: {end, to}`                    |
+| `cavity`   | `at` (`X1:3`), `status` (empty, plugged, populated), `plugPartNumber?`                    |
+| `set-wire` | `from`, `to`, `color?`, `partNumber?`                                                     |
+| `unwire`   | `from`, `to`                                                                              |
+| `remove`   | `ref` (a designator or a cable name)                                                      |
+| `twist`    | `wires: [{from, to}, …]` (2+ plain wires), `layLengthMm?`, `startFraction?`, `endFraction?` |
+| `untwist`  | `wires: [{from, to}, …]` (the twist that holds them all)                                  |
+
+A twist runs along the wires' shared route on the formboard. If the wires are not routed yet,
+it starts with no span, like *+ Twist* in the app. A cable's cores are not twisted this way:
+their twist comes from the cable record.
+
+```json
+{ "op": "twist", "wires": [{ "from": "X1:3", "to": "X2:3" }, { "from": "X1:4", "to": "X2:4" }], "layLengthMm": 20 }
+```
+
 Every part number used must exist as a complete record in the parts library. The library folder
 comes from `--library <dir>`, else `$HARNESS_LIBRARY`, else the app's setting. Add `--json` (and
 use `npm run --silent harness`) for machine-readable output. Pass absolute paths, because npm runs
