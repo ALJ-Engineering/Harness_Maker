@@ -138,11 +138,11 @@ export interface Cable {
 
 // ──────────────────────────── Layout overlay ────────────────────────────
 
-export type PaperSize = "A4" | "A3" | "A2" | "A1" | "A0" | "Plotter";
+export type PaperSize = "A4" | "A3" | "A2" | "A1" | "A0" | "Plotter" | "Plotter297";
 export interface SheetConfig {
   paper: PaperSize;
   orientation: "portrait" | "landscape";
-  /** Roll length in mm — meaningful only for "Plotter" (width fixed at 914). Default 2000, min 914, max 5000. */
+  /** Roll length in mm — meaningful only for a roll: "Plotter" (914 mm wide, min 914) or "Plotter297" (297 mm wide, min 297). Default 2000, max 5000. */
   lengthMm?: number;
 }
 

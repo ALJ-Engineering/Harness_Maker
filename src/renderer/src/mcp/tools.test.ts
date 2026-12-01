@@ -251,8 +251,17 @@ describe('set_drawing', () => {
       /lengthMm must be/
     )
     expect(errors(await call('set_drawing', { sheet: { paper: 'A3', orientation: 'landscape', lengthMm: 2000 } }))).toEqual([
-      "sheet: lengthMm is only for paper 'Plotter'"
+      "sheet: lengthMm is only for a plotter roll ('Plotter', 'Plotter297')"
     ])
+    // The 297 mm roll may be cut as short as its width; the 914 mm one may not.
+    expect(errors(await call('set_drawing', { sheet: { paper: 'Plotter297', orientation: 'landscape', lengthMm: 296 } }))).toEqual([
+      'sheet: lengthMm must be 297–5000 mm for a Plotter297 roll'
+    ])
+    expect(errors(await call('set_drawing', { sheet: { paper: 'Plotter', orientation: 'landscape', lengthMm: 600 } }))[0]).toMatch(
+      /must be 914–5000 mm/
+    )
+    await call('set_drawing', { sheet: { paper: 'Plotter297', orientation: 'landscape', lengthMm: 600 } })
+    expect(s().doc.drawing.sheet).toEqual({ paper: 'Plotter297', orientation: 'landscape', lengthMm: 600 })
     expect(errors(await call('set_drawing', {}))).toEqual(['nothing to set (give sheet and/or titleBlock)'])
   })
 })

@@ -36,7 +36,8 @@ describe('buildDrawingSet', () => {
       { paper: 'A4', orientation: 'landscape' },
       { paper: 'A3', orientation: 'portrait' },
       { paper: 'A0', orientation: 'landscape' },
-      { paper: 'Plotter', orientation: 'landscape', lengthMm: 3000 }
+      { paper: 'Plotter', orientation: 'landscape', lengthMm: 3000 },
+      { paper: 'Plotter297', orientation: 'landscape', lengthMm: 3000 }
     ] as const) {
       const sheet = sheetMm(cfg)
       const s = buildDrawingSet(d, sheet, {})

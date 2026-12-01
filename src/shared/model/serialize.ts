@@ -13,7 +13,7 @@ import type {
   ToleranceTable,
   Vec2
 } from './schema'
-import { DEFAULT_SHEET, PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, PLOTTER_MIN_LENGTH_MM, SCHEMA_VERSION } from './schema'
+import { DEFAULT_SHEET, PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, SCHEMA_VERSION, isRollPaper, plotterMinLengthMm } from './schema'
 import { emptyDocument } from './document'
 import { backfillDesignators } from './designators'
 import { LABEL_FONT, estTextWidthMm, sortedCavities } from './anchors'
@@ -83,7 +83,7 @@ function migrateTitleBlockWithNote(raw: unknown): { titleBlock: TitleBlock | und
 
 // ─────────────────────────── sheet validation ────────────────────────────
 
-const PAPER_SIZES = new Set<string>(['A4', 'A3', 'A2', 'A1', 'A0', 'Plotter'])
+const PAPER_SIZES = new Set<string>(['A4', 'A3', 'A2', 'A1', 'A0', 'Plotter', 'Plotter297'])
 const ORIENTATIONS = new Set<string>(['portrait', 'landscape'])
 
 /**
@@ -109,9 +109,9 @@ function validateSheet(raw: unknown): { sheet: SheetConfig; invalid: boolean } {
   // `lengthMm` belongs to the plotter roll only: a bad one resets to the
   // default length, and any other paper drops it.
   let lengthOk = true
-  if (paper === 'Plotter') {
+  if (isRollPaper(paper)) {
     const l = r.lengthMm
-    lengthOk = typeof l === 'number' && Number.isFinite(l) && l >= PLOTTER_MIN_LENGTH_MM && l <= PLOTTER_MAX_LENGTH_MM
+    lengthOk = typeof l === 'number' && Number.isFinite(l) && l >= plotterMinLengthMm(paper) && l <= PLOTTER_MAX_LENGTH_MM
     sheet.lengthMm = lengthOk ? (l as number) : PLOTTER_DEFAULT_LENGTH_MM
   }
   return { sheet, invalid: !paperOk || !orientationOk || !lengthOk }

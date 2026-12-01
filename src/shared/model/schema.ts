@@ -147,11 +147,13 @@ export interface Cable {
 
 // ──────────────────────────── Layout overlay ────────────────────────────
 
-export type PaperSize = 'A4' | 'A3' | 'A2' | 'A1' | 'A0' | 'Plotter'
+export type PaperSize = 'A4' | 'A3' | 'A2' | 'A1' | 'A0' | 'Plotter' | 'Plotter297'
+/** The plotter rolls: `Plotter` is the 914 mm roll, `Plotter297` the 297 mm one (A4's long side). */
+export type RollPaper = 'Plotter' | 'Plotter297'
 export interface SheetConfig {
   paper: PaperSize
   orientation: 'portrait' | 'landscape'
-  /** Roll length in mm — meaningful only for `'Plotter'` (the width is fixed at `PLOTTER_ROLL_WIDTH_MM`). */
+  /** Roll length in mm — meaningful only for a roll (`isRollPaper`; its width is `PLOTTER_ROLL_WIDTH_MM[paper]`). */
   lengthMm?: number
 }
 
@@ -392,14 +394,15 @@ export interface HarnessDocument {
   labels: Label[]
 }
 
-export const SCHEMA_VERSION = '0.6.2'
+export const SCHEMA_VERSION = '0.6.3'
 
-/** Plotter roll: fixed width, document-chosen length (mm). */
-export const PLOTTER_ROLL_WIDTH_MM = 914
+/** Plotter rolls: a fixed width per roll, document-chosen length (mm). */
+export const PLOTTER_ROLL_WIDTH_MM: Record<RollPaper, number> = { Plotter: 914, Plotter297: 297 }
 export const PLOTTER_DEFAULT_LENGTH_MM = 2000
-/** Shortest roll cut: one roll width — a shorter sheet leaves no room for the title block / BOM frame. */
-export const PLOTTER_MIN_LENGTH_MM = 914
 export const PLOTTER_MAX_LENGTH_MM = 5000
+export const isRollPaper = (paper: PaperSize): paper is RollPaper => paper === 'Plotter' || paper === 'Plotter297'
+/** Shortest roll cut: one roll width — a square sheet, room for the title block and BOM frame. */
+export const plotterMinLengthMm = (paper: RollPaper): number => PLOTTER_ROLL_WIDTH_MM[paper]
 
 export const DEFAULT_SHEET: SheetConfig = { paper: 'A3', orientation: 'landscape' }
 export const DEFAULT_CONFIDENTIALITY =

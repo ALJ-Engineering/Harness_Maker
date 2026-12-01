@@ -1,7 +1,13 @@
 import { useHarnessStore } from '../store'
 import { Field, TextEdit, SelectEdit, NumberEdit } from './fields'
 import type { HarnessDocument, PaperSize, Approval } from '@shared/model/schema'
-import { DEFAULT_CONFIDENTIALITY, PLOTTER_MAX_LENGTH_MM, PLOTTER_MIN_LENGTH_MM, PLOTTER_ROLL_WIDTH_MM } from '@shared/model/schema'
+import {
+  DEFAULT_CONFIDENTIALITY,
+  PLOTTER_MAX_LENGTH_MM,
+  PLOTTER_ROLL_WIDTH_MM,
+  isRollPaper,
+  plotterMinLengthMm
+} from '@shared/model/schema'
 import { plotterLengthMm, withPaper } from './sheetEdit'
 import { ToleranceProperties } from './ToleranceProperties'
 
@@ -11,7 +17,8 @@ const PAPER_OPTS: { value: PaperSize; label: string }[] = [
   { value: 'A2', label: 'A2' },
   { value: 'A1', label: 'A1' },
   { value: 'A0', label: 'A0' },
-  { value: 'Plotter', label: `Plotter (${PLOTTER_ROLL_WIDTH_MM} mm roll)` }
+  { value: 'Plotter', label: `Plotter (${PLOTTER_ROLL_WIDTH_MM.Plotter} mm roll)` },
+  { value: 'Plotter297', label: `Plotter (${PLOTTER_ROLL_WIDTH_MM.Plotter297} mm roll)` }
 ]
 
 const ORIENTATION_OPTS: { value: 'portrait' | 'landscape'; label: string }[] = [
@@ -71,15 +78,15 @@ export function DocumentProperties({ doc }: { doc: HarnessDocument }): React.JSX
           onCommit={(paper) => setSheet(withPaper(doc.drawing.sheet, paper))}
         />
       </Field>
-      {doc.drawing.sheet.paper === 'Plotter' && (
+      {isRollPaper(doc.drawing.sheet.paper) && (
         <Field label="Roll length (mm)">
           <NumberEdit
             value={doc.drawing.sheet.lengthMm}
-            min={PLOTTER_MIN_LENGTH_MM}
+            min={plotterMinLengthMm(doc.drawing.sheet.paper)}
             max={PLOTTER_MAX_LENGTH_MM}
             step={1}
             onCommit={(v) => {
-              const lengthMm = plotterLengthMm(v)
+              const lengthMm = plotterLengthMm(v, doc.drawing.sheet.paper)
               if (lengthMm !== undefined) setSheet({ ...doc.drawing.sheet, lengthMm })
             }}
           />

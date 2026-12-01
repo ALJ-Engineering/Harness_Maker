@@ -159,7 +159,7 @@ export function useFileOps(): {
   save: () => Promise<void>
   saveAs: () => Promise<void>
   newDoc: () => void
-  exportPdf: (images?: PartImages) => Promise<void>
+  exportPdf: (images?: PartImages, opts?: { tileA4?: boolean }) => Promise<void>
   exportBom: () => Promise<void>
 } {
   const saveAs = useCallback(async () => {
@@ -203,9 +203,11 @@ export function useFileOps(): {
     newDocument()
   }, [])
 
-  const exportPdf = useCallback(async (images: PartImages = {}) => {
+  const exportPdf = useCallback(async (images: PartImages = {}, opts: { tileA4?: boolean } = {}) => {
     const { doc, filePath } = useHarnessStore.getState()
     const base = exportBase(filePath)
+    // "Tile on A4" is offered for the 297 mm roll only; main cuts the drawing part.
+    const tileA4 = !!opts.tileA4 && doc.drawing.sheet.paper === 'Plotter297'
     // Pagination happens inside the try as well: a builder throwing on an odd
     // document must surface as the same alert, not an unhandled rejection.
     try {
@@ -225,12 +227,14 @@ export function useFileOps(): {
       const out = buildExport(doc, withDataUris(images, dataUrls), { logoDataUri: logo ?? undefined })
       const title = pdfTitle(doc, base)
       const written = await window.api.exportPdf({
-        parts: out.parts.map((p) => ({
+        // Part 0 is the 1:1 drawing page (`DrawingSetOutput.parts`).
+        parts: out.parts.map((p, i) => ({
           html: pageSetToHtml(p, title),
           widthMm: p.sheet.wMm,
-          heightMm: p.sheet.hMm
+          heightMm: p.sheet.hMm,
+          ...(tileA4 && i === 0 ? { tileA4: true } : {})
         })),
-        defaultPath: `${base}-drawing-set.pdf`,
+        defaultPath: `${base}-drawing-set${tileA4 ? '-A4' : ''}.pdf`,
         title: 'Export drawing set (PDF)'
       })
       // The export dialog's summary is built synchronously from the plan and

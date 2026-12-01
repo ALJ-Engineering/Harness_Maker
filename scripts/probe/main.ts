@@ -10,7 +10,8 @@
  * Usage (under Electron):  probe.cjs [--] <out.pdf> [paper] [orientation]
  * (the runner always passes `--`; see `probe-pdf-export.mjs` for why)
  * `paper` is A4 (default) | A3 | A2 | A1 | A0 | `Plotter:<lengthMm>` (a
- * 914 mm roll of that length) and applies to the 1:1 DRAWING page only — the BOM /
+ * 914 mm roll of that length) | `Plotter297:<lengthMm>` (a 297 mm roll) and
+ * applies to the 1:1 DRAWING page only — the BOM /
  * Wiring Table / Cutlist pages are always A4 landscape by design
  * (`DOCUMENT_PAGE_SHEET`), which is exactly what the mixed-page-size merge
  * needs to be proven against.
@@ -22,7 +23,7 @@ import { buildDrawingSet } from '@shared/print/drawingSet'
 import { pageSetToHtml } from '@shared/print/html'
 import type { PartImages } from '@shared/print/picture'
 import { sheetMm } from '@shared/print/sheet'
-import { PLOTTER_MAX_LENGTH_MM, type PaperSize, type SheetConfig } from '@shared/model/schema'
+import { PLOTTER_MAX_LENGTH_MM, type PaperSize, type RollPaper, type SheetConfig } from '@shared/model/schema'
 import { renderExportToPdf } from '../../src/main/pdf'
 
 const PAPERS: PaperSize[] = ['A4', 'A3', 'A2', 'A1', 'A0']
@@ -55,19 +56,19 @@ function parseArgs(argv: string[]): { out: string; sheet: SheetConfig } {
   if (orientation !== 'portrait' && orientation !== 'landscape') {
     throw new Error(`unknown orientation ${orientation}`)
   }
-  // `Plotter:<lengthMm>` — deliberately NOT clamped to PLOTTER_MAX_LENGTH_MM, so
+  // `Plotter:<lengthMm>` / `Plotter297:<lengthMm>` — deliberately NOT clamped to PLOTTER_MAX_LENGTH_MM, so
   // the probe can measure where Chromium's page size stops being exact; it only
   // warns when the length is past the validated cap.
-  const plot = /^Plotter:(\d+(?:\.\d+)?)$/.exec(paper)
+  const plot = /^(Plotter|Plotter297):(\d+(?:\.\d+)?)$/.exec(paper)
   if (plot) {
-    const lengthMm = Number(plot[1])
+    const lengthMm = Number(plot[2])
     if (lengthMm > PLOTTER_MAX_LENGTH_MM) {
       console.warn(`plotter length ${lengthMm} mm is past PLOTTER_MAX_LENGTH_MM (${PLOTTER_MAX_LENGTH_MM})`)
     }
-    return { out, sheet: { paper: 'Plotter', orientation, lengthMm } }
+    return { out, sheet: { paper: plot[1] as RollPaper, orientation, lengthMm } }
   }
   if (!PAPERS.includes(paper as PaperSize)) {
-    throw new Error(`unknown paper ${paper} (expected one of ${PAPERS.join(', ')}, Plotter:<lengthMm>)`)
+    throw new Error(`unknown paper ${paper} (expected one of ${PAPERS.join(', ')}, Plotter:<lengthMm>, Plotter297:<lengthMm>)`)
   }
   return { out, sheet: { paper: paper as PaperSize, orientation } }
 }

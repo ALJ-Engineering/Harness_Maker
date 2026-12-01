@@ -1,6 +1,6 @@
 import type { EntityRef } from '@shared/drc'
 import type { Id, RouteNode, SheetConfig, TitleBlock, Vec2 } from '@shared/model/schema'
-import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, PLOTTER_MIN_LENGTH_MM } from '@shared/model/schema'
+import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, isRollPaper, plotterMinLengthMm } from '@shared/model/schema'
 import { computeFormboard } from '@shared/model/formboard'
 import { serializeDocument } from '@shared/model/serialize'
 import type { ToolOutcome } from '@shared/mcp'
@@ -59,7 +59,7 @@ export const DOCUMENT_TOOL_ARGS: Record<string, Record<string, FieldSpec>> = {
     sheet: [
       false,
       obj({
-        paper: [true, oneOf('A4', 'A3', 'A2', 'A1', 'A0', 'Plotter')],
+        paper: [true, oneOf('A4', 'A3', 'A2', 'A1', 'A0', 'Plotter', 'Plotter297')],
         orientation: [true, oneOf('portrait', 'landscape')],
         lengthMm: [false, num]
       })
@@ -304,13 +304,14 @@ function setDrawing(a: { sheet?: SheetConfig; titleBlock?: Partial<TitleBlock> }
   let sheet: SheetConfig | undefined
   if (a.sheet) {
     const { paper, orientation, lengthMm } = a.sheet
-    if (paper === 'Plotter') {
+    if (isRollPaper(paper)) {
       const l = lengthMm ?? PLOTTER_DEFAULT_LENGTH_MM
-      if (l < PLOTTER_MIN_LENGTH_MM || l > PLOTTER_MAX_LENGTH_MM)
-        return refuse(`sheet: lengthMm must be ${PLOTTER_MIN_LENGTH_MM}–${PLOTTER_MAX_LENGTH_MM} mm for a plotter roll`)
+      const min = plotterMinLengthMm(paper)
+      if (l < min || l > PLOTTER_MAX_LENGTH_MM)
+        return refuse(`sheet: lengthMm must be ${min}–${PLOTTER_MAX_LENGTH_MM} mm for a ${paper} roll`)
       sheet = { paper, orientation, lengthMm: l }
     } else {
-      if (lengthMm !== undefined) return refuse(`sheet: lengthMm is only for paper 'Plotter'`)
+      if (lengthMm !== undefined) return refuse(`sheet: lengthMm is only for a plotter roll ('Plotter', 'Plotter297')`)
       sheet = { paper, orientation }
     }
   }

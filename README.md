@@ -27,11 +27,12 @@ sleeving and branch breakouts.
 - **Design-rule checks** — over 20 rules covering unconnected cavities, wires into empty
   cavities, splice and branch-point degree, unrouted wires, dangling references, gauge and colour
   mismatches across a net, limbs drawn off scale, bodies outside the sheet and stale part numbers.
-- **One PDF drawing set.** One fixed drawing sheet printed at exactly 1:1 (A4–A0 or a 914 mm
-  plotter roll up to 5 m long), with pinout tables, part pictures, BOM block, an optional length-tolerance table
+- **One PDF drawing set.** One fixed drawing sheet printed at exactly 1:1 (A4–A0, or a 914 mm or
+  297 mm plotter roll up to 5 m long), with pinout tables, part pictures, BOM block, an optional length-tolerance table
   (IPC/WHMA-A-620 values to start with, editable) and title block, followed
-  by A4 BOM, wiring-table and cut-list pages. Never scaled to fit. BOM and cut list are also
-  available as CSV.
+  by A4 BOM, wiring-table and cut-list pages. Never scaled to fit. A 297 mm roll drawing can
+  instead be tiled onto A4 sheets (still 1:1, with cut marks) to tape together after printing on
+  an office printer. BOM and cut list are also available as CSV.
 - **Parts library.** Parts live in a folder you choose: one JSON record per manufacturer part
   number, plus its picture, datasheet and your company logo for the title block.
 - **Headless CLI** for creating and editing harness files from scripts.
@@ -92,7 +93,9 @@ settings are kept in `%APPDATA%\harness-editor\settings.json`.
    make a breakout. Lengths update as you drag.
 5. **Check it.** Problems found by the design-rule checks are listed in the app; clicking one jumps
    to the item at fault.
-6. **Export.** *File ▸ Export ▸ Drawing set (PDF)…* or *BOM & Cut List (CSV)…*.
+6. **Export.** *File ▸ Export ▸ Drawing set (PDF)…* or *BOM & Cut List (CSV)…*. On a 297 mm roll,
+   tick **Tile on A4** in the export dialog to print the drawing on A4 sheets at 1:1; print them at
+   actual size (100 %).
 
 Undo and redo (⌘Z / ⌘⇧Z, Ctrl on Windows and Linux) cover every edit.
 

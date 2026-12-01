@@ -14,6 +14,10 @@ describe('sheet', () => {
     expect(sheetMm({ paper: 'Plotter', orientation: 'portrait', lengthMm: 2600 })).toEqual({ wMm: 914, hMm: 2600 })
     expect(sheetMm({ paper: 'Plotter', orientation: 'landscape' })).toEqual({ wMm: 2000, hMm: 914 })
   })
+  it('Plotter297 is a 297 mm roll of lengthMm', () => {
+    expect(sheetMm({ paper: 'Plotter297', orientation: 'landscape', lengthMm: 1200 })).toEqual({ wMm: 1200, hMm: 297 })
+    expect(sheetMm({ paper: 'Plotter297', orientation: 'portrait', lengthMm: 1200 })).toEqual({ wMm: 297, hMm: 1200 })
+  })
   it('frameRect insets by the margin', () => {
     expect(frameRect({ wMm: 297, hMm: 210 }, 10)).toEqual({ x: 10, y: 10, w: 277, h: 190 })
   })

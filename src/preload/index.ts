@@ -29,6 +29,8 @@ export interface PdfPart {
   html: string
   widthMm: number
   heightMm: number
+  /** Print this part's 297 mm roll page on A4 sheets at 1:1. */
+  tileA4?: boolean
 }
 
 /**

@@ -239,6 +239,8 @@ export function AppShell(): React.JSX.Element {
   )
   const [showDrc, setShowDrc] = useState(false)
   const [exportDlg, setExportDlg] = useState(false)
+  // "Tile on A4" in the export dialog — remembered for the session, so it stays ticked between prints.
+  const [tileA4, setTileA4] = useState(false)
   const [libraryDlg, setLibraryDlg] = useState<LibraryDlgState>(null)
   // Built only while the dialog is open — building the drawing set is not free
   // on a large harness. Always the document's own sheet: there is no per-export
@@ -541,10 +543,12 @@ export function AppShell(): React.JSX.Element {
         <ExportDialog
           sheet={doc.drawing.sheet}
           summary={exportSummary}
+          tileA4={tileA4}
+          onTileA4Change={setTileA4}
           onClose={() => setExportDlg(false)}
           onExport={() => {
             setExportDlg(false)
-            void exportPdf(parts.images)
+            void exportPdf(parts.images, { tileA4 })
           }}
         />
       )}

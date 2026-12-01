@@ -161,11 +161,12 @@ Ends are named by designator: "X1:7" (cavity 7 of connector X1), "SP1" / "T1" (a
     runsIn: 'renderer',
     annotations: EDIT,
     description:
-      'Set the drawing sheet (paper A4–A0 or a Plotter roll with lengthMm, portrait or landscape) and/or merge fields into ' +
+      'Set the drawing sheet (paper A4–A0, or a plotter roll with lengthMm: Plotter = 914 mm wide, Plotter297 = 297 mm wide; ' +
+      'portrait or landscape) and/or merge fields into ' +
       'the title block. Approvals ({name, date}) are replaced whole. One undo step.',
     inputSchema: object({
       sheet: object(
-        { paper: { enum: ['A4', 'A3', 'A2', 'A1', 'A0', 'Plotter'] }, orientation: { enum: ['portrait', 'landscape'] }, lengthMm: num },
+        { paper: { enum: ['A4', 'A3', 'A2', 'A1', 'A0', 'Plotter', 'Plotter297'] }, orientation: { enum: ['portrait', 'landscape'] }, lengthMm: num },
         ['paper', 'orientation']
       ),
       titleBlock: object({

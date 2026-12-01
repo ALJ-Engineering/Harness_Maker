@@ -1,5 +1,5 @@
-import type { PaperSize, SheetConfig } from '@shared/model/schema'
-import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_ROLL_WIDTH_MM } from '@shared/model/schema'
+import type { PaperSize, RollPaper, SheetConfig } from '@shared/model/schema'
+import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_ROLL_WIDTH_MM, isRollPaper } from '@shared/model/schema'
 
 /** Sheet dimensions in millimetres */
 export interface SheetMm {
@@ -23,8 +23,8 @@ export interface Rect {
   h: number
 }
 
-/** ISO A-series portrait dimensions (width × height) in mm. `Plotter` is a roll, sized per document. */
-const PORTRAIT_DIMS: Record<Exclude<PaperSize, 'Plotter'>, { w: number; h: number }> = {
+/** ISO A-series portrait dimensions (width × height) in mm. A plotter roll is sized per document. */
+const PORTRAIT_DIMS: Record<Exclude<PaperSize, RollPaper>, { w: number; h: number }> = {
   A4: { w: 210, h: 297 },
   A3: { w: 297, h: 420 },
   A2: { w: 420, h: 594 },
@@ -35,16 +35,16 @@ const PORTRAIT_DIMS: Record<Exclude<PaperSize, 'Plotter'>, { w: number; h: numbe
 /**
  * Sheet dimensions in mm for a `SheetConfig`.
  * Portrait: narrow × tall. Landscape: wide × short (w/h swapped).
- * `Plotter` is a roll of fixed width (`PLOTTER_ROLL_WIDTH_MM`) and chosen length
- * (`lengthMm`, default `PLOTTER_DEFAULT_LENGTH_MM`): landscape runs the roll
- * horizontally (length × width), portrait vertically (width × length).
+ * A plotter roll (`Plotter` 914 mm, `Plotter297` 297 mm) has a fixed width
+ * (`PLOTTER_ROLL_WIDTH_MM`) and chosen length (`lengthMm`, default
+ * `PLOTTER_DEFAULT_LENGTH_MM`): landscape runs the roll horizontally
+ * (length × width), portrait vertically (width × length).
  */
 export function sheetMm(cfg: SheetConfig): SheetMm {
-  if (cfg.paper === 'Plotter') {
+  if (isRollPaper(cfg.paper)) {
+    const width = PLOTTER_ROLL_WIDTH_MM[cfg.paper]
     const len = cfg.lengthMm ?? PLOTTER_DEFAULT_LENGTH_MM
-    return cfg.orientation === 'portrait'
-      ? { wMm: PLOTTER_ROLL_WIDTH_MM, hMm: len }
-      : { wMm: len, hMm: PLOTTER_ROLL_WIDTH_MM }
+    return cfg.orientation === 'portrait' ? { wMm: width, hMm: len } : { wMm: len, hMm: width }
   }
   const { w, h } = PORTRAIT_DIMS[cfg.paper]
   return cfg.orientation === 'portrait' ? { wMm: w, hMm: h } : { wMm: h, hMm: w }
