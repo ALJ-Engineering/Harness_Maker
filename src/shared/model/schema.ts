@@ -68,6 +68,12 @@ export interface Connector {
   gender?: 'male' | 'female' | 'hybrid'
   mates?: Id // optional: connector this mates with
   cavities: Cavity[] // any number
+  /**
+   * Loose parts that go with this connector but sit in no cavity: a protection
+   * cover, dust cap, boot, rear cover, lever. One entry per piece (two caps =
+   * two entries); each is one BOM line item `accessory`. Absent = none. (0.6.4)
+   */
+  accessories?: PartRef[]
   notes?: string
 }
 
@@ -394,7 +400,7 @@ export interface HarnessDocument {
   labels: Label[]
 }
 
-export const SCHEMA_VERSION = '0.6.3'
+export const SCHEMA_VERSION = '0.6.4'
 
 /** Plotter rolls: a fixed width per roll, document-chosen length (mm). */
 export const PLOTTER_ROLL_WIDTH_MM: Record<RollPaper, number> = { Plotter: 914, Plotter297: 297 }

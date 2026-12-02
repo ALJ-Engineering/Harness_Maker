@@ -10,7 +10,7 @@ import { sanitisePartNumber } from './images'
 export const LIBRARY_VERSION = '1.1.0'
 
 export const PART_KINDS = [
-  'connector', 'pin', 'seal', 'plug',
+  'connector', 'pin', 'seal', 'plug', 'accessory',
   'terminal', 'splice',
   'wire', 'cable', 'sleeving', 'tape', 'tie'
 ] as const

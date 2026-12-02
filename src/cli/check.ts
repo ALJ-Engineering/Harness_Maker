@@ -33,7 +33,7 @@ export interface CheckResult {
 
 const cellText = (c: Cell | undefined): string => (c === undefined ? '' : typeof c === 'string' ? c : c.text)
 
-/** Every part number the document names (housings, pins, seals, plugs, terminals, splices, wires, cables, bundles, sleeving). */
+/** Every part number the document names (housings, pins, seals, plugs, accessories, terminals, splices, wires, cables, bundles, sleeving). */
 export function documentPartNumbers(doc: HarnessDocument): string[] {
   const pns = new Set<string>()
   const add = (p?: { partNumber: string }) => {
@@ -42,6 +42,7 @@ export function documentPartNumbers(doc: HarnessDocument): string[] {
   for (const c of doc.connectors) {
     add(c.housing)
     for (const cv of c.cavities) [cv.pin, cv.seal, cv.plug].forEach(add)
+    for (const a of c.accessories ?? []) add(a)
   }
   for (const t of doc.freeTerminals) [t.part, t.seal].forEach(add)
   for (const s of doc.splices) add(s.part)

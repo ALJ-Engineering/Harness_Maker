@@ -72,6 +72,7 @@ beforeEach(async () => {
       full(newLibraryPart('splice', 'SPL-1')),
       full(newLibraryPart('terminal', 'RING-1')),
       full(newLibraryPart('plug', 'PLUG-1')),
+      full(newLibraryPart('accessory', 'CAP-1')),
       wire,
       wire075,
       wireGn,
@@ -82,7 +83,7 @@ beforeEach(async () => {
       full(newLibraryPart('seal', 'SEAL-1')),
       sealed
     ],
-    ['HSG-4', 'PIN-1', 'SPL-1', 'RING-1', 'PLUG-1', 'W-05', 'W-075', 'W-GN', 'W-GNYE', 'CAB-2', 'SEAL-1', 'CAB-NDC', 'HSG-S']
+    ['HSG-4', 'PIN-1', 'SPL-1', 'RING-1', 'PLUG-1', 'CAP-1', 'W-05', 'W-075', 'W-GN', 'W-GNYE', 'CAB-2', 'SEAL-1', 'CAB-NDC', 'HSG-S']
   )
   file = join(tmp, 'a.harness.json')
 })
@@ -195,6 +196,25 @@ describe('applyOps — happy path', () => {
     expect(cav('X2', '4')).toMatchObject({ status: 'plugged', plug: { partNumber: 'PLUG-1' } })
     expect(doc.wires).toHaveLength(1)
     expect(doc.wires[0].color).toEqual({ base: 'RD' })
+  })
+
+  it('accessory sets how many of a part a connector carries; count 0 removes it', async () => {
+    expect((await create([...twoConnectors, { op: 'accessory', at: 'X2', partNumber: 'CAP-1' }])).ok).toBe(true)
+    const acc = async (d: string) => (await docOnDisk()).connectors.find((c) => c.designator === d)!.accessories
+    expect(await acc('X2')).toEqual([expect.objectContaining({ partNumber: 'CAP-1' })])
+    expect(await acc('X1')).toBeUndefined()
+    expect((await edit([{ op: 'accessory', at: 'X2', partNumber: 'CAP-1', count: 2 }])).ok).toBe(true)
+    expect((await acc('X2'))?.map((a) => a.partNumber)).toEqual(['CAP-1', 'CAP-1'])
+    expect((await edit([{ op: 'accessory', at: 'X2', partNumber: 'CAP-1', count: 0 }])).ok).toBe(true)
+    expect(await acc('X2')).toBeUndefined()
+  })
+
+  it('accessory refuses a part of another kind, an unknown connector, and removing what is not there', async () => {
+    expect((await create(twoConnectors)).ok).toBe(true)
+    expect(errorsOf(await edit([{ op: 'accessory', at: 'X1', partNumber: 'PLUG-1' }]))[0]).toMatch(/is a plug, expected accessory/)
+    expect(errorsOf(await edit([{ op: 'accessory', at: 'X9', partNumber: 'CAP-1' }]))[0]).toMatch(/no connector 'X9' \(have: X1, X2\)/)
+    expect(errorsOf(await edit([{ op: 'accessory', at: 'X1', partNumber: 'CAP-1', count: 0 }]))[0]).toMatch(/X1 has no accessory CAP-1/)
+    expect(parseOps([{ op: 'accessory', at: 'X1', partNumber: 'CAP-1', count: 1.5 }])).toMatchObject({ error: expect.stringMatching(/'count' must be a whole number/) })
   })
 
   it('remove X1 cascades its wires', async () => {

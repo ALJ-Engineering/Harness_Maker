@@ -64,6 +64,7 @@ export interface Connector {
   gender?: "male" | "female" | "hybrid";
   mates?: Id;             // optional: connector this mates with
   cavities: Cavity[];     // any number
+  accessories?: PartRef[]; // loose parts with this connector, in no cavity (cover, dust cap, boot); one entry per piece (0.6.4)
   notes?: string;
 }
 

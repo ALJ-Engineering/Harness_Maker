@@ -9,6 +9,7 @@ export type BomCategory =
   | 'pin'
   | 'seal'
   | 'plug'
+  | 'accessory' // loose part with a connector: cover, dust cap, boot (discrete)
   | 'free terminal'
   | 'splice'
   | 'wire'
@@ -138,6 +139,7 @@ export function computeBom(doc: HarnessDocument): BomLine[] {
       add('seal', cv.seal)
       add('plug', cv.plug)
     }
+    for (const a of c.accessories ?? []) add('accessory', a)
   }
   for (const ft of doc.freeTerminals) {
     add('free terminal', ft.part)

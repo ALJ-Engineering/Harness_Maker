@@ -86,6 +86,20 @@ describe('computeBom', () => {
     expect(cats('WIRE-05')).toEqual(['wire'])
   })
 
+  it('lists connector accessories as one discrete line per part, one piece per entry', () => {
+    const d = sampleDoc()
+    d.connectors[0].accessories = [{ partNumber: 'CAP-1', manufacturer: 'JST' }]
+    d.connectors[1].accessories = [{ partNumber: 'CAP-1' }, { partNumber: 'BOOT-1' }]
+    const bom = computeBom(d)
+    expect(bom.filter((l) => l.category === 'accessory').map((l) => [l.partNumber, l.quantity, l.unit])).toEqual([
+      ['CAP-1', 2, 'ea'],
+      ['BOOT-1', 1, 'ea']
+    ])
+    // The body label of X2 names its accessory lines too.
+    const cap = bom.find((l) => l.partNumber === 'CAP-1')!.item
+    expect(bomItemsForParts(bom, ['CAP-1'])).toEqual([cap])
+  })
+
   it('omits entities that carry no part reference', () => {
     const d = emptyDocument()
     d.splices = [{ id: 's', designator: 'SP1', kind: 'butt' }] // no part

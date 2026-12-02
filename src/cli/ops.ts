@@ -15,6 +15,7 @@ export type Op =
       drain?: { end: 'a' | 'b'; to: string }
     }
   | { op: 'cavity'; at: string; status: 'empty' | 'plugged' | 'populated'; plugPartNumber?: string }
+  | { op: 'accessory'; at: string; partNumber: string; count?: number }
   | { op: 'set-wire'; from: string; to: string; color?: string; partNumber?: string }
   | { op: 'unwire'; from: string; to: string }
   | { op: 'remove'; ref: string }
@@ -71,6 +72,7 @@ const wireRefs =
     return null
   }
 const positive: Check = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? null : 'must be a number > 0')
+const count: Check = (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? null : 'must be a whole number >= 0')
 const fraction: Check = (v) =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? null : 'must be a number from 0 to 1'
 
@@ -103,6 +105,7 @@ export const SPECS: Record<OpName, Record<string, FieldSpec>> = {
     drain: [false, obj({ end: [true, oneOf('a', 'b')], to: [true, str] })]
   },
   cavity: { at: [true, str], status: [true, oneOf('empty', 'plugged', 'populated')], plugPartNumber: [false, str] },
+  accessory: { at: [true, str], partNumber: [true, str], count: [false, count] },
   'set-wire': { from: [true, str], to: [true, str], color: [false, str], partNumber: [false, str] },
   unwire: { from: [true, str], to: [true, str] },
   remove: { ref: [true, str] },

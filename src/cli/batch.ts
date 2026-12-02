@@ -1,4 +1,4 @@
-import type { Endpoint, Gauge, HarnessDocument, Id, Vec2, WireColor } from '@shared/model/schema'
+import type { Endpoint, Gauge, HarnessDocument, Id, PartRef, Vec2, WireColor } from '@shared/model/schema'
 import { allDesignators } from '@shared/model/designators'
 import { natCompare } from '@shared/model/anchors'
 import { sameEndpoint } from '@shared/model/endpoints'
@@ -109,6 +109,8 @@ class Batch {
         return this.cable(op)
       case 'cavity':
         return this.cavity(op)
+      case 'accessory':
+        return this.accessory(op)
       case 'set-wire':
         return this.setWire(op)
       case 'unwire':
@@ -379,6 +381,42 @@ class Batch {
       else delete cv.plug
     })
     this.summary.push(`cavity ${op.at} ${op.status}${op.plugPartNumber ? ` (${op.plugPartNumber})` : ''}`)
+    return []
+  }
+
+  /**
+   * `accessory` — SET how many of one loose part (cover, dust cap, boot) connector `at` carries:
+   * `count` (default 1) entries of `partNumber`, replacing any it had; 0 removes them. Adding
+   * needs a complete `accessory` record; removing does not (the record may be gone).
+   */
+  private accessory(op: Extract<Op, { op: 'accessory' }>): string[] {
+    const doc = S().doc
+    const conns = doc.connectors.filter((c) => c.designator === op.at)
+    if (conns.length === 0) {
+      const known = doc.connectors.map((c) => c.designator)
+      return [`no connector '${op.at}' (have: ${known.length ? known.join(', ') : 'none'})`]
+    }
+    if (conns.length > 1) return [`'${op.at}' names ${conns.length} connectors; cannot tell which one is meant`]
+    const conn = conns[0]
+    const rail = this.connectorRail(doc, conn.id)
+    if (rail.length) return rail
+    const n = op.count ?? 1
+    let ref: PartRef | undefined
+    if (n > 0) {
+      const p = this.part(op.partNumber, 'accessory')
+      if ('errors' in p) return p.errors
+      ref = refOf(p.ok)
+    } else if (!conn.accessories?.some((a) => a.partNumber === op.partNumber)) {
+      return [`${op.at} has no accessory ${op.partNumber}`]
+    }
+    S().applyEdit((d) => {
+      const c = d.connectors.find((x) => x.id === conn.id)!
+      const kept = (c.accessories ?? []).filter((a) => a.partNumber !== op.partNumber)
+      for (let i = 0; i < n; i++) kept.push({ ...ref! })
+      if (kept.length) c.accessories = kept
+      else delete c.accessories
+    })
+    this.summary.push(n > 0 ? `accessory ${op.at}: ${n} × ${op.partNumber}` : `accessory ${op.at}: removed ${op.partNumber}`)
     return []
   }
 

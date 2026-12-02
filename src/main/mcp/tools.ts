@@ -67,6 +67,7 @@ export const OP_SCHEMAS: Record<OpName, ReturnType<typeof object>> = {
     ['partNumber', 'name', 'cores']
   ),
   cavity: object({ at: string, status: { enum: ['empty', 'plugged', 'populated'] }, plugPartNumber: string }, ['at', 'status']),
+  accessory: object({ at: string, partNumber: string, count: { type: 'integer', minimum: 0 } }, ['at', 'partNumber']),
   'set-wire': object({ from: string, to: string, color: string, partNumber: string }, ['from', 'to']),
   unwire: object({ from: string, to: string }, ['from', 'to']),
   remove: object({ ref: string }, ['ref']),
@@ -152,6 +153,7 @@ Ends are named by designator: "X1:7" (cavity 7 of connector X1), "SP1" / "T1" (a
 - wire {from, to, partNumber (a wire record — it fixes the gauge), color ("GN", or base/stripe "GN/YE"), gauge?}
 - cable {partNumber (a cable record), name, cores: [{core, from, to}], drain?: {end: a|b, to}}
 - cavity {at: "X1:3", status: empty|plugged|populated, plugPartNumber? (plugged only)}
+- accessory {at: "X2" (a connector), partNumber (an accessory record: cover, dust cap, boot), count? (default 1; sets how many, 0 removes)} — a loose part with the connector; one BOM line
 - set-wire {from, to, color?, partNumber?} — a plain wire, not a cable core
 - unwire {from, to}
 - remove {ref: a designator or a cable name} — a body takes its wires with it

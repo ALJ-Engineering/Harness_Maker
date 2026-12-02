@@ -112,6 +112,11 @@ function bomUsage(doc: HarnessDocument, line: BomLine, wireIdx: Map<Id, string>)
         .filter((c) => c.housing?.partNumber === line.partNumber)
         .map((c) => c.designator)
         .join(', ')
+    case 'accessory':
+      return doc.connectors
+        .filter((c) => c.accessories?.some((a) => a.partNumber === line.partNumber))
+        .map((c) => c.designator)
+        .join(', ')
     case 'pin':
       return 'See Wiring Table'
     case 'wire':

@@ -959,6 +959,63 @@ function ConnectorEditor({
           })}
         </tbody>
       </table>
+
+      {/* Loose parts with the connector that sit in no cavity (cover, dust cap,
+          boot): one entry per piece, one BOM line `accessory` each. The last
+          row's empty picker adds one; clearing a row's picker removes it. */}
+      <div className="panel__subhead">Accessories ({conn.accessories?.length ?? 0})</div>
+      <table className="cavtable">
+        <tbody>
+          {(conn.accessories ?? []).map((a, i) => (
+            <tr key={`${i}-${a.partNumber}`}>
+              <td>
+                <PartPicker
+                  value={a}
+                  kinds={['accessory']}
+                  library={library}
+                  placeholder="accessory…"
+                  onCommit={(ref) =>
+                    set((c) => {
+                      if (!c.accessories) return
+                      if (ref?.partNumber) c.accessories[i] = ref
+                      else c.accessories.splice(i, 1)
+                      if (c.accessories.length === 0) delete c.accessories
+                    })
+                  }
+                />
+              </td>
+              <td>
+                <button
+                  className="cavtable__del"
+                  title="Remove accessory"
+                  onClick={() =>
+                    set((c) => {
+                      c.accessories?.splice(i, 1)
+                      if (c.accessories?.length === 0) delete c.accessories
+                    })
+                  }
+                >
+                  ✕
+                </button>
+              </td>
+            </tr>
+          ))}
+          <tr key={`add-${conn.accessories?.length ?? 0}`}>
+            <td>
+              <PartPicker
+                value={undefined}
+                kinds={['accessory']}
+                library={library}
+                placeholder="+ cover, cap, boot…"
+                onCommit={(ref) => {
+                  if (ref?.partNumber) set((c) => (c.accessories = [...(c.accessories ?? []), ref]))
+                }}
+              />
+            </td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
       <Field label="Library">
         <button
           className="panel__add"

@@ -5,8 +5,8 @@ A desktop editor for wire harnesses. You draw the harness once and get two thing
 BOM and cut list**.
 
 It is built for real looms — battery and charger interconnects, CAN looms, EV-conversion wiring —
-with connectors, splices, ring terminals on battery studs, shielded multi-core cables, bundles,
-sleeving and branch breakouts.
+with connectors (and their covers, caps and boots), splices, ring terminals on battery studs,
+shielded multi-core cables, bundles, sleeving and branch breakouts.
 
 ## What it does
 
@@ -146,6 +146,7 @@ splice/terminal designator:
 | `wire`     | `from`, `to`, `partNumber`, `color` (`GN` or `GN/YE`), `gauge?`                           |
 | `cable`    | `partNumber`, `name`, `cores: [{core, from, to}]`, `drain?: {end, to}`                    |
 | `cavity`   | `at` (`X1:3`), `status` (empty, plugged, populated), `plugPartNumber?`                    |
+| `accessory` | `at` (`X2`, a connector), `partNumber` (cover, dust cap, boot), `count?` (default 1; sets how many, 0 removes) |
 | `set-wire` | `from`, `to`, `color?`, `partNumber?`                                                     |
 | `unwire`   | `from`, `to`                                                                              |
 | `remove`   | `ref` (a designator or a cable name)                                                      |

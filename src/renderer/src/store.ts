@@ -1354,7 +1354,7 @@ export const useHarnessStore = create<HarnessState>()(
         n++
       }
       const visit = (d: HarnessDocument): void => {
-        for (const c of d.connectors) { fix(c.housing); for (const cv of c.cavities) { fix(cv.pin); fix(cv.seal); fix(cv.plug) } }
+        for (const c of d.connectors) { fix(c.housing); for (const cv of c.cavities) { fix(cv.pin); fix(cv.seal); fix(cv.plug) }; for (const a of c.accessories ?? []) fix(a) }
         for (const t of d.freeTerminals) { fix(t.part); fix(t.seal) }
         for (const sp of d.splices) fix(sp.part)
         for (const w of d.wires) fix(w.spec)
