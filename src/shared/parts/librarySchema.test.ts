@@ -106,9 +106,9 @@ describe('cable block (library 1.1.0)', () => {
   const withCable = (cable: unknown): string => JSON.stringify({ ...can, cable })
   const core: LibraryCableCore = { name: '1', color: 'BK', gauge: { value: 1, unit: 'mm2' } }
 
-  it('is library 1.1.0', () => {
-    expect(LIBRARY_VERSION).toBe('1.1.0')
-    expect(JSON.parse(serializeLibraryPart(can)).libraryVersion).toBe('1.1.0')
+  it('is library 1.2.0', () => {
+    expect(LIBRARY_VERSION).toBe('1.2.0')
+    expect(JSON.parse(serializeLibraryPart(can)).libraryVersion).toBe('1.2.0')
   })
   it('round-trips a CAN cable unchanged', () => {
     expect(parseLibraryPart(serializeLibraryPart(can))).toEqual({ part: can })
@@ -122,7 +122,7 @@ describe('cable block (library 1.1.0)', () => {
   })
   it('a cable record with no cable block parses with empty cores', () => {
     const r = parseLibraryPart(JSON.stringify({ libraryVersion: '1.0.0', partNumber: 'MCB-1', kind: 'cable', description: 'old' }))
-    expect(r).toEqual({ part: { libraryVersion: '1.1.0', partNumber: 'MCB-1', kind: 'cable', description: 'old', cable: { cores: [] } } })
+    expect(r).toEqual({ part: { libraryVersion: LIBRARY_VERSION, partNumber: 'MCB-1', kind: 'cable', description: 'old', cable: { cores: [] } } })
   })
   it('accepts empty cores but rejects non-array cores', () => {
     expect('part' in parseLibraryPart(withCable({ cores: [] }))).toBe(true)
@@ -147,11 +147,42 @@ describe('cable block (library 1.1.0)', () => {
   })
   it('1.0.0 wire record without cable parses as before', () => {
     const w = { libraryVersion: '1.0.0', partNumber: 'W1', kind: 'wire', description: 'w', wire: { gauge: { value: 1, unit: 'mm2' } } }
-    expect(parseLibraryPart(JSON.stringify(w))).toEqual({ part: { ...w, libraryVersion: '1.1.0' } })
+    expect(parseLibraryPart(JSON.stringify(w))).toEqual({ part: { ...w, libraryVersion: LIBRARY_VERSION } })
   })
   it('newLibraryPart(cable) starts empty and round-trips', () => {
     const p = newLibraryPart('cable', 'MCB-9')
     expect(p.cable).toEqual({ cores: [] })
     expect(parseLibraryPart(serializeLibraryPart(p))).toEqual({ part: p })
+  })
+})
+
+describe('connector face view (library 1.2.0)', () => {
+  const housing = (faceView: unknown): string =>
+    JSON.stringify({
+      libraryVersion: '1.1.0',
+      partNumber: 'H1',
+      kind: 'connector',
+      description: 'h',
+      connector: { cavities: [{ position: '1' }], faceView }
+    })
+  const fv = (text: string): unknown => {
+    const r = parseLibraryPart(text)
+    return 'part' in r ? r.part.connector?.faceView : r
+  }
+  it('round-trips a side and a width', () => {
+    expect(fv(housing({ side: 'wire', widthMm: 50 }))).toEqual({ side: 'wire', widthMm: 50 })
+    expect(fv(housing({ side: 'mating' }))).toEqual({ side: 'mating' })
+  })
+  it('drops a face view with no known side — it would print unlabelled', () => {
+    expect(fv(housing({ widthMm: 50 }))).toBeUndefined()
+    expect(fv(housing({ side: 'front' }))).toBeUndefined()
+    expect(fv(housing('wire'))).toBeUndefined()
+  })
+  it('drops only a bad width', () => {
+    expect(fv(housing({ side: 'wire', widthMm: -3 }))).toEqual({ side: 'wire' })
+    expect(fv(housing({ side: 'wire', widthMm: '40' }))).toEqual({ side: 'wire' })
+  })
+  it('an older connector record without one parses as before', () => {
+    expect(fv(housing(undefined))).toBeUndefined()
   })
 })

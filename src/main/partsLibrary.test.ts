@@ -67,6 +67,7 @@ describe('parts', () => {
     await writePart(dir, housing)
     await importDatasheet(dir, '39-01/3045', await tmpPdf())
     await writeFile(join(dir, 'images', '39-01_3045.png'), 'x')
+    await writeFile(join(dir, 'images', '39-01_3045.face.jpg'), 'x')
     expect(await deletePart(dir, '39-01/3045', false)).toBe(true)
     expect(await readdir(join(dir, 'datasheets'))).toEqual(['39-01_3045.pdf'])
     await writePart(dir, housing)

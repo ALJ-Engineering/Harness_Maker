@@ -10,6 +10,7 @@ import { sheetMm } from '@shared/print/sheet'
 import type { PartImages } from '@shared/print/picture'
 import { computeFormboard } from '@shared/model/formboard'
 import { primaryPartNumber } from '@shared/model/bodyParts'
+import { faceImageKey } from '@shared/parts/images'
 import type { HarnessDocument } from '@shared/model/schema'
 import type { PrintBranding } from '@shared/print/titleBlock'
 
@@ -55,7 +56,12 @@ export function withDataUris(images: PartImages, dataUrls: Record<string, string
   const out: PartImages = {}
   for (const [pn, img] of Object.entries(images)) {
     const d = dataUrls[pn]
-    if (d) out[pn] = { ...img, href: d }
+    if (!d) continue
+    // A face view is inlined the same way, under its own key; one that could
+    // not be read is dropped on its own and the photo still prints.
+    const { face, ...photo } = img
+    const fd = face ? dataUrls[faceImageKey(pn)] : null
+    out[pn] = face && fd ? { ...photo, href: d, face: { ...face, href: fd } } : { ...photo, href: d }
   }
   return out
 }
@@ -72,12 +78,18 @@ export function skippedPictureLine(skipped: string[]): string | undefined {
   return `⚠ ${skipped.length} picture(s) skipped (over 5 MB or unreadable): ${skipped.join(', ')}`
 }
 
-/** Part numbers that actually name a picture in this document, deduped. */
-function usedPictureParts(doc: HarnessDocument, images: PartImages): string[] {
+/**
+ * Image keys that actually name a picture in this document, deduped: each
+ * used part number, plus its face-view key (`faceImageKey`) when it has one.
+ */
+export function usedPictureParts(doc: HarnessDocument, images: PartImages): string[] {
   const used = new Set<string>()
   for (const b of computeFormboard(doc).bodies) {
     const pn = primaryPartNumber(doc, b.id)
-    if (pn && images[pn]) used.add(pn)
+    if (pn && images[pn]) {
+      used.add(pn)
+      if (images[pn].face) used.add(faceImageKey(pn))
+    }
   }
   return [...used]
 }
