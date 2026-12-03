@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { PartImage, PartImages } from '@shared/print/picture'
-import { sanitisePartNumber } from '@shared/parts/images'
+import { partImagesFor } from '@shared/parts/faceView'
+import type { LibraryFaceView } from '@shared/parts/librarySchema'
 
 /** Separator for the memo key below — no part number can contain a newline. */
 const KEY_SEP = '\n'
@@ -26,7 +27,14 @@ const KEY_SEP = '\n'
  * colleague may have edited the folder from Finder), and after every mutation
  * this hook itself makes, so two windows converge without a restart.
  */
-export function usePartImages(partNumbers: readonly string[]): {
+export function usePartImages(
+  partNumbers: readonly string[],
+  /**
+   * Face-view specs from the parts LIBRARY records, by part number. A face
+   * picture is attached to a part's photo only when its record names the side.
+   */
+  faceViews: Record<string, LibraryFaceView> = {}
+): {
   images: PartImages
   byStem: Record<string, PartImage>
   dir: string | null
@@ -71,14 +79,13 @@ export function usePartImages(partNumbers: readonly string[]): {
   // so an identity dep would rebuild `images` — and with it re-seed the whole
   // canvas — on every keystroke that touches the document.
   const key = partNumbers.join(KEY_SEP)
-  const images = useMemo<PartImages>(() => {
-    const out: PartImages = {}
-    for (const pn of key ? key.split(KEY_SEP) : []) {
-      const v = byStem[sanitisePartNumber(pn)]
-      if (v) out[pn] = v
-    }
-    return out
-  }, [byStem, key])
+  // Same reasoning for the face specs: the caller derives them from the
+  // library listing, so key on their content, not on the object.
+  const faceKey = JSON.stringify(faceViews)
+  const images = useMemo<PartImages>(
+    () => partImagesFor(key ? key.split(KEY_SEP) : [], byStem, JSON.parse(faceKey)),
+    [byStem, key, faceKey]
+  )
 
   const importFor = useCallback(
     async (pn: string, srcPath?: string) => {

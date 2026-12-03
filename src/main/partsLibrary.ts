@@ -3,7 +3,7 @@ import { basename, extname, join, resolve, sep } from 'path'
 import { LIBRARY_SUBDIRS } from './settings'
 import { importImage, readHeader, resolveForPart } from './partsImages'
 import { renameWithRetry } from './renameRetry'
-import { sanitisePartNumber } from '../shared/parts/images'
+import { FACE_SUFFIX, sanitisePartNumber } from '../shared/parts/images'
 import { parseLibraryPart, serializeLibraryPart, type LibraryPart } from '../shared/parts/librarySchema'
 
 /**
@@ -122,10 +122,12 @@ export async function deletePart(dir: string, partNumber: string, withFiles: boo
   await rm(p)
   if (withFiles) {
     await removeDatasheet(dir, partNumber)
-    for (const ext of ['.png', '.jpg', '.jpeg']) {
-      const img = await insideDir(dir, LIBRARY_SUBDIRS.images, `${stem}${ext}`)
-      if (img) await rm(img)
-    }
+    // The photo and the face view (`<stem>.face.<ext>`) both go with the part.
+    for (const base of [stem, stem + FACE_SUFFIX])
+      for (const ext of ['.png', '.jpg', '.jpeg']) {
+        const img = await insideDir(dir, LIBRARY_SUBDIRS.images, `${base}${ext}`)
+        if (img) await rm(img)
+      }
   }
   return true
 }

@@ -15,6 +15,7 @@ import { crossViewIds } from './crossView'
 import { useFileOps, baseName, buildExport } from '../fileOps'
 import { usePartImages } from '../usePartImages'
 import { usePartsLibrary } from '../usePartsLibrary'
+import type { LibraryFaceView } from '@shared/parts/librarySchema'
 import { PropertiesPanel, type Selection } from '../panel/PropertiesPanel'
 import { DrcPanel } from '../panel/DrcPanel'
 import { ExportDialog, type ExportSummary } from '../ExportDialog'
@@ -187,12 +188,21 @@ export function AppShell(): React.JSX.Element {
     }
     return out
   }, [doc])
-  const parts = usePartImages(partNumbers)
-
   // The parts library, listed into memory once and kept in sync with the
   // shared folder; `drcCatalog` is undefined until a folder is chosen so a
   // fresh install isn't flooded with "unresolved part" warnings.
   const library = usePartsLibrary()
+  // Which side each used housing's face view shows (library records), so the
+  // picture blocks can draw the face view beside the photo.
+  const faceViews = useMemo(() => {
+    const out: Record<string, LibraryFaceView> = {}
+    for (const pn of partNumbers) {
+      const fv = library.byPn.get(pn)?.connector?.faceView
+      if (fv) out[pn] = fv
+    }
+    return out
+  }, [partNumbers, library.byPn])
+  const parts = usePartImages(partNumbers, faceViews)
   const drcCatalog = library.catalog
 
   // The board plan's warnings for the fixed sheet. The canvas plans the same
