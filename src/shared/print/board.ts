@@ -61,6 +61,7 @@ import {
   BODY_DOT_R,
   LABEL_FONT,
   MIN_FONT,
+  textKey,
   type FbBody,
   type FbLabel,
   type FbLayout,
@@ -311,13 +312,18 @@ function runHitsRect(l: RunLine, r: Rect): boolean {
 function wireObstacles(layout: FbLayout): WireObstacles {
   const runs: RunLine[] = []
   const labels: Rect[] = []
+  // A run's text where `computeFormboard` put it (a dragged one included); a
+  // hand-built layout without `texts` falls back to the auto box.
+  const runText = new Map(layout.texts.filter((t) => t.kind === 'length').map((t) => [t.key, t.box]))
   for (const seg of layout.segments) {
     runs.push({ x1: seg.a.x, y1: seg.a.y, x2: seg.b.x, y2: seg.b.y })
-    const r = segmentLabelRect(seg)
+    const r = runText.get(textKey.length(seg.id)) ?? segmentLabelRect(seg)
     if (r) labels.push(r)
   }
-  // A sleeve's callout is text beside the run, read with it like a run label.
+  // A sleeve's callout is text beside the run, read with it like a run label;
+  // so is a twist's lay length.
   for (const t of layout.treatments) for (const c of t.callouts ?? []) labels.push(c.rect)
+  for (const t of layout.texts) if (t.kind === 'twist') labels.push(t.box)
   return { runs, labels }
 }
 

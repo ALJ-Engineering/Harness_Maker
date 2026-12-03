@@ -218,8 +218,8 @@ describe('schema-version gate (item 5)', () => {
   })
 
   it('migrates an older minor version and stamps the current one', () => {
-    expect(parseDocument('{"schemaVersion":"0.1.0"}').schemaVersion).toBe('0.6.4')
-    expect(SCHEMA_VERSION).toBe('0.6.4')
+    expect(parseDocument('{"schemaVersion":"0.1.0"}').schemaVersion).toBe('0.6.5')
+    expect(SCHEMA_VERSION).toBe('0.6.5')
   })
 })
 
@@ -263,7 +263,7 @@ describe('drawing.blocks', () => {
     const d = emptyDocument()
     const text = serializeDocument({ ...d, schemaVersion: '0.2.0' })
     const { doc, migrated } = parseDocumentWithNotes(text)
-    expect(doc.schemaVersion).toBe('0.6.4')
+    expect(doc.schemaVersion).toBe('0.6.5')
     expect(doc.drawing.blocks).toBeUndefined()
     expect(migrated).toEqual([])
   })
@@ -326,7 +326,7 @@ describe('0.3 → 0.4 migration: body-keyed route nodes', () => {
 
   it('re-keys segment ends to bodies and coalesces the coincident pair', () => {
     const { doc, migrated } = parseDocumentWithNotes(legacy())
-    expect(doc.schemaVersion).toBe('0.6.4')
+    expect(doc.schemaVersion).toBe('0.6.5')
     expect(doc.segments).toEqual([{ id: 's1', from: { type: 'body', refId: 'x1' }, to: { type: 'body', refId: 'ft' } }])
     expect(doc.wireRoutes).toEqual([{ wireId: 'w1', path: ['s1'] }, { wireId: 'w2', path: ['s1'] }])
     expect(doc.bundles[0].segmentIds).toEqual(['s1'])
@@ -473,7 +473,7 @@ describe('designator backfill', () => {
     )
     expect(doc.freeTerminals[0].designator).toBe('T1')
     expect(doc.splices.map((s) => s.designator)).toEqual(['SP1', 'SP2'])
-    expect(doc.schemaVersion).toBe('0.6.4')
+    expect(doc.schemaVersion).toBe('0.6.5')
     expect(migrated.filter((m) => m.startsWith('designators'))).toEqual([NOTE(3)])
   })
   it('a blank designator in a 0.5.0 file is backfilled', () => {

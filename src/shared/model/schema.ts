@@ -214,6 +214,14 @@ export interface DrawingBlocks {
   pictureView?: Record<Id, PictureView>
   /** Pinned top-left of the length-tolerance block, MODEL mm. */
   tolerance?: Vec2
+  /**
+   * Formboard texts the user dragged: a MODEL-mm delta from where the
+   * auto-placement puts each text, keyed by `textKey` (`body:<id>`,
+   * `len:<segmentId>`, `sleeve:<sleevingId>:<piece>`, `twist:<id>`,
+   * `label:<id>`). Relative, so a moved text follows its owner when the body or
+   * the run moves. Absent = auto-placed (0.6.5).
+   */
+  textOffsets?: Record<string, Vec2>
 }
 
 /**
@@ -400,7 +408,7 @@ export interface HarnessDocument {
   labels: Label[]
 }
 
-export const SCHEMA_VERSION = '0.6.4'
+export const SCHEMA_VERSION = '0.6.5'
 
 /** Plotter rolls: a fixed width per roll, document-chosen length (mm). */
 export const PLOTTER_ROLL_WIDTH_MM: Record<RollPaper, number> = { Plotter: 914, Plotter297: 297 }

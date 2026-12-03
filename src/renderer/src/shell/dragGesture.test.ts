@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { demoDocument } from '@shared/model/document'
+import { computeFormboard } from '@shared/model/formboard'
 import type { HarnessDocument } from '@shared/model/schema'
 import type { FlowNode } from '../flow/toFlow'
 import { dragOutcome, BRANCH_MERGE_MM } from './dragGesture'
@@ -102,8 +103,32 @@ describe('dragOutcome', () => {
     const out = dragOutcome(fixture(), 'formboard', [node('__sheet', 'formboardSheet', 9, 9)])
     expect(out).toEqual({
       kind: 'gesture',
-      gesture: { nodeMoves: [], target: 'physical', labelMoves: [], anchorMoves: [], blockMoves: [] }
+      gesture: { nodeMoves: [], target: 'physical', labelMoves: [], anchorMoves: [], blockMoves: [], textMoves: [] }
     })
+  })
+
+  it('a dropped text stores its offset from the auto position, never a node move', () => {
+    const doc = fixture()
+    const t = computeFormboard(doc).texts.find((x) => x.key === 'body:conn-x1')!
+    const n = { ...node('txt:body:conn-x1', 'formboardText', t.autoBox.x + 12, t.autoBox.y - 5), data: { key: t.key, baseline: t.baseline } }
+    const out = dragOutcome(doc, 'formboard', [n as unknown as FlowNode])
+    if (out.kind !== 'gesture') throw new Error('expected a gesture')
+    expect(out.gesture.nodeMoves).toEqual([])
+    expect(out.gesture.textMoves).toHaveLength(1)
+    expect(out.gesture.textMoves![0].key).toBe('body:conn-x1')
+    expect(out.gesture.textMoves![0].offset!.x).toBeCloseTo(12, 9)
+    expect(out.gesture.textMoves![0].offset!.y).toBeCloseTo(-5, 9)
+  })
+
+  it("a free label's text moves the label: pos = the text's baseline start", () => {
+    const doc = fixture()
+    const t = computeFormboard(doc).texts.find((x) => x.key === 'label:lab-free')!
+    expect(t.freeLabelId).toBe('lab-free')
+    const n = { ...node('txt:label:lab-free', 'formboardText', 40, 50), data: { key: t.key, freeLabelId: 'lab-free', baseline: t.baseline } }
+    const out = dragOutcome(doc, 'formboard', [n as unknown as FlowNode])
+    if (out.kind !== 'gesture') throw new Error('expected a gesture')
+    expect(out.gesture.textMoves).toEqual([])
+    expect(out.gesture.labelMoves).toEqual([{ id: 'lab-free', pos: { x: 40, y: 50 + t.baseline } }])
   })
 
   it('merge only for a lone branch point', () => {

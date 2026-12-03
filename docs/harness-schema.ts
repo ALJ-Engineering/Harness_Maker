@@ -198,6 +198,8 @@ export interface DrawingBlocks {
   pictureView?: Record<Id, PictureView>;
   /** Pinned top-left of the length-tolerance block, MODEL mm. */
   tolerance?: Vec2;
+  /** Dragged formboard texts: MODEL-mm delta from the auto position, keyed body:/len:/sleeve:<id>:<piece>/twist:/label:<id> (0.6.5). */
+  textOffsets?: Record<string, Vec2>;
 }
 
 /**

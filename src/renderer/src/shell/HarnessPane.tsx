@@ -202,6 +202,7 @@ function HarnessPaneInner({
   const mergeBranchPoints = useHarnessStore((s) => s.mergeBranchPoints)
   const disconnectWireAtBranch = useHarnessStore((s) => s.disconnectWireAtBranch)
   const clearBlockPos = useHarnessStore((s) => s.clearBlockPos)
+  const clearTextOffset = useHarnessStore((s) => s.clearTextOffset)
   const setPictureView = useHarnessStore((s) => s.setPictureView)
   const rotatePicture = useHarnessStore((s) => s.rotatePicture)
   const flipPicture = useHarnessStore((s) => s.flipPicture)
@@ -641,6 +642,18 @@ function HarnessPaneInner({
           })
         }}
         onNodeContextMenu={(e, node) => {
+          // Formboard: right-click a text → put it back on auto, or every moved
+          // text at once. A free label's text moves the label, so it has no offset.
+          if (mode === 'formboard' && node.type === 'formboardText') {
+            e.preventDefault()
+            const { key, moved } = node.data as { key: string; moved: boolean }
+            const anyMoved = Object.keys(doc.drawing.blocks?.textOffsets ?? {}).length > 0
+            const items: MenuItem[] = []
+            if (moved) items.push({ label: 'Reset position (auto-place)', onClick: () => clearTextOffset(key) })
+            if (anyMoved) items.push({ label: 'Reset all text positions', onClick: () => clearTextOffset() })
+            if (items.length) setMenu({ x: e.clientX, y: e.clientY, items })
+            return
+          }
           // Formboard: right-click a PICTURE → turn or mirror it, and reset
           // its position if it is pinned. Orientation is independent of the
           // pin, so this menu is offered on an auto-placed picture too.

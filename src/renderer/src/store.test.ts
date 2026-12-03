@@ -2714,3 +2714,44 @@ describe('length-tolerance table', () => {
     expect(s().past.length).toBe(n + 1)
   })
 })
+
+describe('formboard text offsets', () => {
+  it('a text drag is one undo entry; a move back to auto removes the entry; unknown keys are ignored', () => {
+    s().setDocument(demoDocument(), null)
+    const key = `body:${s().doc.connectors[0].id}`
+    const before = s().past.length
+    s().commitGesture({ nodeMoves: [], target: 'physical', labelMoves: [], anchorMoves: [], textMoves: [{ key, offset: { x: 10, y: -4 } }] })
+    expect(s().doc.drawing.blocks?.textOffsets).toEqual({ [key]: { x: 10, y: -4 } })
+    expect(s().past.length).toBe(before + 1)
+    // Same offset again, or an unknown owner: no history entry.
+    s().commitGesture({ nodeMoves: [], target: 'physical', labelMoves: [], anchorMoves: [], textMoves: [{ key, offset: { x: 10, y: -4 } }, { key: 'body:ghost', offset: { x: 1, y: 1 } }] })
+    expect(s().past.length).toBe(before + 1)
+    // Dropped (almost) where it started: back on auto.
+    s().commitGesture({ nodeMoves: [], target: 'physical', labelMoves: [], anchorMoves: [], textMoves: [{ key, offset: { x: 0.2, y: 0.1 } }] })
+    expect(s().doc.drawing.blocks).toBeUndefined()
+    s().undo()
+    expect(s().doc.drawing.blocks?.textOffsets?.[key]).toEqual({ x: 10, y: -4 })
+  })
+
+  it('clearTextOffset resets one or all, and is a no-op when nothing is stored', () => {
+    s().setDocument(demoDocument(), null)
+    const [a, b] = s().doc.connectors.map((c) => `body:${c.id}`)
+    s().commitGesture({ nodeMoves: [], target: 'physical', labelMoves: [], anchorMoves: [], textMoves: [{ key: a, offset: { x: 5, y: 5 } }, { key: b, offset: { x: 6, y: 6 } }] })
+    const n = s().past.length
+    s().clearTextOffset(a)
+    expect(Object.keys(s().doc.drawing.blocks!.textOffsets!)).toEqual([b])
+    s().clearTextOffset()
+    expect(s().doc.drawing.blocks).toBeUndefined()
+    expect(s().past.length).toBe(n + 2)
+    s().clearTextOffset()
+    expect(s().past.length).toBe(n + 2)
+  })
+
+  it('deleting a body drops its text offset', () => {
+    s().setDocument(demoDocument(), null)
+    const id = s().doc.connectors[0].id
+    s().commitGesture({ nodeMoves: [], target: 'physical', labelMoves: [], anchorMoves: [], textMoves: [{ key: `body:${id}`, offset: { x: 5, y: 5 } }] })
+    s().removeElements({ bodyIds: [id], wireIds: [] })
+    expect(s().doc.drawing.blocks?.textOffsets?.[`body:${id}`]).toBeUndefined()
+  })
+})

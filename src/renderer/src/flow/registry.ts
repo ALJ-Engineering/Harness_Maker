@@ -10,6 +10,7 @@ import { FormboardSegmentEdge } from './FormboardSegmentEdge'
 import { SheetNode } from './SheetNode'
 import { BlockNode } from './BlockNode'
 import { TreatmentsNode } from './TreatmentsNode'
+import { FormboardTextNode, TextLeadersNode } from './FormboardTextNode'
 
 /**
  * The React Flow node/edge type registries the canvas renders with — one
@@ -32,6 +33,8 @@ export const HARNESS_NODE_TYPES: NodeTypes = {
   bomBlock: BlockNode,
   toleranceBlock: BlockNode,
   formboardTreatments: TreatmentsNode,
+  formboardText: FormboardTextNode,
+  formboardTextLeaders: TextLeadersNode,
   pictureBlock: BlockNode
 }
 

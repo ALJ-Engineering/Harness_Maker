@@ -93,6 +93,35 @@ export interface TreatmentsNodeData extends Record<string, unknown> {
   svg: string
 }
 
+/**
+ * One formboard text (body designator, run length / wire count, sleeve callout,
+ * twist lay length, label text) as a draggable node at the box
+ * `computeFormboard` placed it in. Id `txt:<key>`, `key` being its
+ * `drawing.blocks.textOffsets` key — reserved, never an entity id.
+ */
+export interface FormboardTextData extends Record<string, unknown> {
+  key: string
+  w: number
+  h: number
+  /** The SAME `<text>` markup the PDF prints (`renderText`), at the box's own origin. */
+  svg: string
+  /** True when the user moved it (an offset is stored), so Reset applies. */
+  moved: boolean
+  /** A free label's text: a drag moves that label's `pos` instead of storing an offset. */
+  freeLabelId?: string
+  /** Baseline below the box top (mm) — a free label's `pos` is the box's baseline start. */
+  baseline: number
+}
+
+/** Leaders of moved texts: one inert node like `__treatments`. */
+export interface TextLeadersNodeData extends Record<string, unknown> {
+  x: number
+  y: number
+  w: number
+  h: number
+  svg: string
+}
+
 export type FlowNode =
   | (Node<ConnectorNodeData> & { type: 'connector' })
   | (Node<TerminalNodeData> & { type: 'freeTerminal' })
@@ -106,6 +135,8 @@ export type FlowNode =
   | (Node<BlockNodeData> & { type: 'toleranceBlock' })
   | (Node<BlockNodeData> & { type: 'pictureBlock' })
   | (Node<TreatmentsNodeData> & { type: 'formboardTreatments' })
+  | (Node<FormboardTextData> & { type: 'formboardText' })
+  | (Node<TextLeadersNodeData> & { type: 'formboardTextLeaders' })
 
 /**
  * Project the electrical model + placements into React Flow nodes/edges.

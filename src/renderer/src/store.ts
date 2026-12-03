@@ -49,6 +49,7 @@ import type { Repair } from '@shared/model/reconcile'
 import { isIdentityView, normaliseView } from '@shared/print/picture'
 import { framedSheetOrigin } from '@shared/print/board'
 import { computeFormboard } from '@shared/model/formboard'
+import { textKeyOwners, TEXT_OFFSET_SNAP_MM } from '@shared/model/textOffsets'
 import { instantiateCable, instantiateConnector, instantiateFreeTerminal, instantiateSplice } from '@shared/parts/instantiate'
 import type { LibraryPart } from '@shared/parts/librarySchema'
 import type { PartCatalog } from '@shared/parts/catalog'
@@ -76,6 +77,15 @@ export interface BlockMove {
   kind: BlockKind
   id?: Id
   pos: Vec2
+}
+
+/**
+ * A dragged formboard text: its new offset from the auto position
+ * (`drawing.blocks.textOffsets[key]`), or null to put it back on auto.
+ */
+export interface TextMove {
+  key: string
+  offset: Vec2 | null
 }
 
 /**
@@ -317,6 +327,7 @@ export interface HarnessState {
     labelMoves: { id: Id; pos: Vec2 }[]
     anchorMoves: AnchorMove[]
     blockMoves?: BlockMove[]
+    textMoves?: TextMove[]
   }) => void
 
   /**
@@ -471,6 +482,12 @@ export interface HarnessState {
    * `drawing.blocks === undefined`.
    */
   clearBlockPos: (kind: BlockKind, id?: Id) => void
+  /**
+   * Put one dragged formboard text back where the auto-placement puts it
+   * (delete `drawing.blocks.textOffsets[key]`), or — with no key — every one.
+   * One undoable edit; a no-op (no history entry) when nothing is stored.
+   */
+  clearTextOffset: (key?: string) => void
 
   /**
    * Merge a patch into how THIS document shows a body's part picture
@@ -938,6 +955,47 @@ function effectiveBlockMoves(doc: HarnessDocument, moves: BlockMove[]): BlockMov
 
 const posEq = (a: Vec2 | undefined, b: Vec2): boolean => !!a && a.x === b.x && a.y === b.y
 
+/** The text moves that change something: a known owner, and a different (or cleared) offset. */
+function effectiveTextMoves(doc: HarnessDocument, moves: TextMove[]): TextMove[] {
+  if (!moves.length) return []
+  const owns = textKeyOwners(doc)
+  const cur = doc.drawing.blocks?.textOffsets
+  return moves
+    .map((m) => (m.offset && Math.hypot(m.offset.x, m.offset.y) < TEXT_OFFSET_SNAP_MM ? { ...m, offset: null } : m))
+    .filter((m) => owns(m.key) && (m.offset ? !posEq(cur?.[m.key], m.offset) : cur?.[m.key] !== undefined))
+}
+
+function applyTextMoves(d: Draft<HarnessDocument>, moves: TextMove[]): void {
+  for (const m of moves) {
+    if (m.offset) {
+      d.drawing.blocks ??= {}
+      d.drawing.blocks.textOffsets ??= {}
+      d.drawing.blocks.textOffsets[m.key] = { x: m.offset.x, y: m.offset.y }
+    } else if (d.drawing.blocks?.textOffsets) {
+      delete d.drawing.blocks.textOffsets[m.key]
+    }
+  }
+  dropEmptyTextOffsets(d)
+}
+
+/**
+ * Drop the offsets whose text no longer exists (its body, run, sleeve, twist or
+ * label was deleted) — run after every edit so a stale key never lingers.
+ */
+function pruneTextOffsets(d: Draft<HarnessDocument>): void {
+  const offs = d.drawing.blocks?.textOffsets
+  if (!offs) return
+  const owns = textKeyOwners(d as HarnessDocument)
+  for (const key of Object.keys(offs)) if (!owns(key)) delete offs[key]
+  dropEmptyTextOffsets(d)
+}
+
+function dropEmptyTextOffsets(d: Draft<HarnessDocument>): void {
+  const blk = d.drawing.blocks
+  if (blk?.textOffsets && !Object.keys(blk.textOffsets).length) delete blk.textOffsets
+  dropEmptyBlocks(d)
+}
+
 function applyBlockMoves(d: Draft<HarnessDocument>, moves: BlockMove[]): void {
   for (const m of moves) {
     d.drawing.blocks ??= {}
@@ -956,7 +1014,8 @@ function applyBlockMoves(d: Draft<HarnessDocument>, moves: BlockMove[]): void {
 /** Drop `drawing.blocks` once nothing is left in it, so a document with no pins stays clean. */
 function dropEmptyBlocks(d: Draft<HarnessDocument>): void {
   const blk = d.drawing.blocks
-  if (blk && !blk.bom && !blk.tolerance && !blk.pinout && !blk.picture && !blk.pictureView) delete d.drawing.blocks
+  if (blk && !blk.bom && !blk.tolerance && !blk.pinout && !blk.picture && !blk.pictureView && !blk.textOffsets)
+    delete d.drawing.blocks
 }
 
 // The demo gets an origin that frames it, like any new document (spec §1).
@@ -1047,6 +1106,7 @@ export const useHarnessStore = create<HarnessState>()(
         if (state.past.length > HISTORY_LIMIT) state.past.shift()
         state.future = []
         recipe(state.doc)
+        pruneTextOffsets(state.doc)
         state.dirty = state.doc !== state.savedDoc
       })
     },
@@ -1086,20 +1146,23 @@ export const useHarnessStore = create<HarnessState>()(
       get().applyEdit((d) => applyLabelAnchors(d, moves))
     },
 
-    commitGesture: ({ nodeMoves, target, labelMoves, anchorMoves, blockMoves = [] }) => {
+    commitGesture: ({ nodeMoves, target, labelMoves, anchorMoves, blockMoves = [], textMoves = [] }) => {
       const doc = get().doc
       const blocks = effectiveBlockMoves(doc, blockMoves)
+      const texts = effectiveTextMoves(doc, textMoves)
       const changed =
         nodePositionsChanged(doc, nodeMoves, target) ||
         labelPositionsChanged(doc, labelMoves) ||
         labelAnchorsChanged(doc, anchorMoves) ||
-        blocks.length > 0
+        blocks.length > 0 ||
+        texts.length > 0
       if (!changed) return // whole gesture was a no-op (e.g. a click) → no history entry
       get().applyEdit((d) => {
         applyNodePositions(d, nodeMoves, target)
         applyLabelPositions(d, labelMoves)
         applyLabelAnchors(d, anchorMoves)
         applyBlockMoves(d, blocks)
+        applyTextMoves(d, texts)
       })
     },
 
@@ -1603,6 +1666,13 @@ export const useHarnessStore = create<HarnessState>()(
         }
         dropEmptyBlocks(d)
       })
+    },
+
+    clearTextOffset: (key) => {
+      const offs = get().doc.drawing.blocks?.textOffsets
+      const keys = key === undefined ? Object.keys(offs ?? {}) : offs?.[key] ? [key] : []
+      if (!keys.length) return
+      get().applyEdit((d) => applyTextMoves(d, keys.map((k) => ({ key: k, offset: null }))))
     },
 
     setPictureView: (bodyId, patch) => {
