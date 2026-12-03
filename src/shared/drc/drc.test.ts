@@ -214,6 +214,18 @@ describe('DRC net + group + partref rules', () => {
     const cat = new StubCatalog([{ partNumber: 'HSG-1', description: 'Right Name' }])
     expect(runDrc(d, cat).filter((f) => f.ruleId === 'stale-or-unresolved-partref')).toHaveLength(1)
   })
+
+  it('checks connector accessories against the catalog too', () => {
+    const d = emptyDocument()
+    d.connectors = [
+      { id: 'c1', designator: 'X1', cavities: [], accessories: [{ partNumber: 'CAP-1', description: 'old' }, { partNumber: 'GHOST' }] }
+    ]
+    const found = runDrc(d, new StubCatalog([{ partNumber: 'CAP-1', description: 'Cover' }])).filter(
+      (f) => f.ruleId === 'stale-or-unresolved-partref'
+    )
+    expect(found).toHaveLength(2)
+    expect(found.every((f) => /X1 accessory/.test(f.message))).toBe(true)
+  })
 })
 
 describe('DRC dangling reference rules', () => {

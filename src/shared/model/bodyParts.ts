@@ -16,7 +16,7 @@ export function bodyKindOf(doc: HarnessDocument, id: Id): BodyKind | null {
   return null
 }
 
-/** Housing / part first, then contacts, seals and plugs; deduped; empty when unknown. */
+/** Housing / part first, then contacts, seals, plugs and accessories; deduped; empty when unknown. */
 export function bodyPartNumbers(doc: HarnessDocument, id: Id): string[] {
   const out: string[] = []
   const push = (pn?: string): void => {
@@ -30,6 +30,7 @@ export function bodyPartNumbers(doc: HarnessDocument, id: Id): string[] {
       push(cv.seal?.partNumber)
       push(cv.plug?.partNumber)
     }
+    for (const a of c.accessories ?? []) push(a.partNumber)
     return out
   }
   const ft = doc.freeTerminals.find((x) => x.id === id)

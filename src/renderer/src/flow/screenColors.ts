@@ -1,37 +1,26 @@
-import { strokeForColor } from '@shared/model/colors'
+import { needsEdge, relativeLuminance, strokeForColor, WIRE_EDGE } from '@shared/model/colors'
+
+export { relativeLuminance }
 
 /**
- * Wire colour for the SCREEN. The printed drawing must draw a black wire black,
- * so `shared/model/colors.ts` is left alone and this wrapper handles the one
- * case a dark canvas breaks: near-black strokes, which vanish against
- * `--canvas-bg`. Print never imports this module.
+ * Wire colour for the SCREEN. A wire is always drawn in its own colour (black
+ * is black, white is white, as on paper); the one colour that matches the
+ * canvas gets a thin outline instead of being recoloured, so black and white
+ * stay different in both themes:
+ *   light canvas — a near-white wire gets a dark outline (as print does);
+ *   dark canvas  — a near-black wire gets a light outline.
+ * Print never imports this module.
  */
 
-/**
- * `--wire-black` (dark theme): what a black conductor is drawn with on a dark canvas.
- * Deliberately duplicates the `--wire-black` token in `index.css` — this module is
- * imported by `screenColors.test.ts`, which runs in node with no DOM, so it cannot read
- * a CSS variable. Change both together.
- */
-export const DARK_WIRE_BLACK = '#e8e9ec'
+/** The light outline drawn around a black wire on a dark canvas. */
+export const DARK_WIRE_EDGE = '#8a8d94'
 
 /** Below this relative luminance a stroke is treated as near-black. */
 export const NEAR_BLACK_LUMINANCE = 0.18
 
-/** Relative luminance of a `#rgb`/`#rrggbb` colour, sRGB channels 0–1, unweighted by gamma. */
-export function relativeLuminance(hex: string): number {
-  const h = hex.replace('#', '')
-  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h
-  const n = parseInt(full, 16)
-  const r = ((n >> 16) & 255) / 255
-  const g = ((n >> 8) & 255) / 255
-  const b = (n & 255) / 255
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
-}
-
-/** Screen stroke for a `WireColor.base`: the print colour, lifted if it would vanish. */
-export function screenStroke(base: string, theme: 'dark' | 'light'): string {
+/** Screen stroke and outline (or null) for a `WireColor.base`. */
+export function screenWire(base: string, theme: 'dark' | 'light'): { stroke: string; edge: string | null } {
   const stroke = strokeForColor(base)
-  if (theme !== 'dark') return stroke
-  return relativeLuminance(stroke) < NEAR_BLACK_LUMINANCE ? DARK_WIRE_BLACK : stroke
+  if (theme === 'dark') return { stroke, edge: relativeLuminance(stroke) < NEAR_BLACK_LUMINANCE ? DARK_WIRE_EDGE : null }
+  return { stroke, edge: needsEdge(stroke) ? WIRE_EDGE : null }
 }

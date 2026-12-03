@@ -46,6 +46,16 @@ describe('withDataUris — the print-window image swap', () => {
       A: { href: 'data:image/png;base64,xx', pxW: 1, pxH: 2 }
     })
   })
+  it('inlines a face view under its own key, and drops just the face when it has none', () => {
+    const face = { href: 'parts-image://img/A.face', pxW: 2, pxH: 1, side: 'wire' as const }
+    const images = { A: { href: 'parts-image://img/A', pxW: 1, pxH: 1, face } }
+    expect(withDataUris(images, { A: 'data:a', 'A.face': 'data:f' })).toEqual({
+      A: { href: 'data:a', pxW: 1, pxH: 1, face: { ...face, href: 'data:f' } }
+    })
+    expect(withDataUris(images, { A: 'data:a', 'A.face': null })).toEqual({
+      A: { href: 'data:a', pxW: 1, pxH: 1 }
+    })
+  })
 })
 
 describe('skippedPictureLine — the >5 MB export warning (I3)', () => {

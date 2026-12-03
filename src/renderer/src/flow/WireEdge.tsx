@@ -1,5 +1,5 @@
 import { EdgeLabelRenderer, getBezierPath, type EdgeProps } from '@xyflow/react'
-import { screenStroke } from './screenColors'
+import { screenWire } from './screenColors'
 import { runLabel } from '@shared/model/formboard'
 import { currentTheme, type ThemeName } from '../useTheme'
 
@@ -38,6 +38,7 @@ export function WireEdge(props: EdgeProps): React.JSX.Element {
   const width = selected ? 4 : 2
   const stripes = d.stripes ?? []
   const theme = d.theme ?? currentTheme()
+  const { stroke, edge } = screenWire(d.base, theme)
 
   return (
     <>
@@ -47,19 +48,21 @@ export function WireEdge(props: EdgeProps): React.JSX.Element {
           style={{ stroke: '#fb8c00', strokeWidth: width + 6, fill: 'none', opacity: 0.4 }}
         />
       )}
+      {/* A wire the colour of the canvas (white on light, black on dark) gets a thin outline. */}
+      {edge && <path d={path} style={{ stroke: edge, strokeWidth: width + 1.5, fill: 'none' }} />}
       {/* Base conductor colour. Keeps the react-flow class so selection halo
           + hover CSS still apply. */}
       <path
         className="react-flow__edge-path"
         d={path}
-        style={{ stroke: screenStroke(d.base, theme), strokeWidth: width, fill: 'none' }}
+        style={{ stroke, strokeWidth: width, fill: 'none' }}
       />
       {stripes.map((s, i) => (
         <path
           key={`${s}-${i}`}
           d={path}
           style={{
-            stroke: screenStroke(s, theme),
+            stroke: screenWire(s, theme).stroke,
             strokeWidth: width,
             fill: 'none',
             strokeDasharray: '7 7',

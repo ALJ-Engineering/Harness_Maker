@@ -17,7 +17,8 @@
  *   outDir       where the bundle and the PDF go (default: `<repo>/out/probe`;
  *                `out/` is gitignored, so nothing a run writes is committed)
  *   paper        drawing-sheet paper: A4 (default) | A3 | A2 | A1 | A0 |
- *                Plotter:<lengthMm> (914 mm roll). The BOM /
+ *                Plotter:<lengthMm> (914 mm roll) | Plotter297:<lengthMm>
+ *                (297 mm roll). The BOM /
  *                Wiring Table / Cutlist pages stay A4 landscape whatever this
  *                is, which is the mixed-size merge the probe exists to check.
  *   orientation  landscape (default) | portrait

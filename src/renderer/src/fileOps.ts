@@ -10,6 +10,7 @@ import { sheetMm } from '@shared/print/sheet'
 import type { PartImages } from '@shared/print/picture'
 import { computeFormboard } from '@shared/model/formboard'
 import { primaryPartNumber } from '@shared/model/bodyParts'
+import { faceImageKey } from '@shared/parts/images'
 import type { HarnessDocument } from '@shared/model/schema'
 import type { PrintBranding } from '@shared/print/titleBlock'
 
@@ -55,7 +56,12 @@ export function withDataUris(images: PartImages, dataUrls: Record<string, string
   const out: PartImages = {}
   for (const [pn, img] of Object.entries(images)) {
     const d = dataUrls[pn]
-    if (d) out[pn] = { ...img, href: d }
+    if (!d) continue
+    // A face view is inlined the same way, under its own key; one that could
+    // not be read is dropped on its own and the photo still prints.
+    const { face, ...photo } = img
+    const fd = face ? dataUrls[faceImageKey(pn)] : null
+    out[pn] = face && fd ? { ...photo, href: d, face: { ...face, href: fd } } : { ...photo, href: d }
   }
   return out
 }
@@ -72,12 +78,18 @@ export function skippedPictureLine(skipped: string[]): string | undefined {
   return `⚠ ${skipped.length} picture(s) skipped (over 5 MB or unreadable): ${skipped.join(', ')}`
 }
 
-/** Part numbers that actually name a picture in this document, deduped. */
-function usedPictureParts(doc: HarnessDocument, images: PartImages): string[] {
+/**
+ * Image keys that actually name a picture in this document, deduped: each
+ * used part number, plus its face-view key (`faceImageKey`) when it has one.
+ */
+export function usedPictureParts(doc: HarnessDocument, images: PartImages): string[] {
   const used = new Set<string>()
   for (const b of computeFormboard(doc).bodies) {
     const pn = primaryPartNumber(doc, b.id)
-    if (pn && images[pn]) used.add(pn)
+    if (pn && images[pn]) {
+      used.add(pn)
+      if (images[pn].face) used.add(faceImageKey(pn))
+    }
   }
   return [...used]
 }
@@ -110,6 +122,32 @@ export function loadFromText(content: string): { doc: HarnessDocument; load: Loa
   }
 }
 
+/**
+ * Put a file just opened or saved at the top of File ▸ Open Recent. Never
+ * blocks or fails the open/save it follows: a settings write that fails only
+ * leaves the list as it was.
+ */
+function noteRecent(path: string): void {
+  void window.api.addRecentFile(path).catch(() => {})
+}
+
+/**
+ * Make a file that main has read the open document, and note it as recent.
+ * A file that is not a harness document is reported and changes nothing.
+ */
+function loadOpened(res: { path: string; content: string }): void {
+  try {
+    // Reconcile BEFORE the document becomes store state; the repairs then
+    // surface as `repaired-on-load` notices in the DRC panel.
+    const { doc, load } = loadFromText(res.content)
+    useHarnessStore.getState().setDocument(doc, res.path, load)
+  } catch (e) {
+    window.alert(`Could not open file:\n${(e as Error).message}`)
+    return
+  }
+  noteRecent(res.path)
+}
+
 /** Basename of a path, for titles/dialogs. */
 export function baseName(path: string | null): string {
   if (!path) return 'Untitled'
@@ -129,10 +167,11 @@ function exportBase(path: string | null): string {
  */
 export function useFileOps(): {
   open: () => Promise<void>
+  openRecent: (path: string) => Promise<void>
   save: () => Promise<void>
   saveAs: () => Promise<void>
   newDoc: () => void
-  exportPdf: (images?: PartImages) => Promise<void>
+  exportPdf: (images?: PartImages, opts?: { tileA4?: boolean }) => Promise<void>
   exportBom: () => Promise<void>
 } {
   const saveAs = useCallback(async () => {
@@ -141,29 +180,33 @@ export function useFileOps(): {
       serializeDocument(doc),
       filePath ?? DEFAULT_NAME
     )
-    if (path) markSaved(path)
+    // `doc`, not the store's current one: an agent edit during the await is not on disk.
+    if (path) {
+      markSaved(path, doc)
+      noteRecent(path)
+    }
   }, [])
 
   const save = useCallback(async () => {
     const { doc, filePath, markSaved } = useHarnessStore.getState()
     if (!filePath) return saveAs()
     const written = await window.api.saveDocument(filePath, serializeDocument(doc))
-    markSaved(written)
+    markSaved(written, doc)
+    noteRecent(written)
   }, [saveAs])
 
   const open = useCallback(async () => {
-    const { dirty, setDocument } = useHarnessStore.getState()
-    if (dirty && !window.confirm('Discard unsaved changes?')) return
+    if (useHarnessStore.getState().dirty && !window.confirm('Discard unsaved changes?')) return
     const res = await window.api.openDocument()
-    if (!res) return
-    try {
-      // Reconcile BEFORE the document becomes store state; the repairs then
-      // surface as `repaired-on-load` notices in the DRC panel.
-      const { doc, load } = loadFromText(res.content)
-      setDocument(doc, res.path, load)
-    } catch (e) {
-      window.alert(`Could not open file:\n${(e as Error).message}`)
-    }
+    if (res) loadOpened(res)
+  }, [])
+
+  // File ▸ Open Recent ▸ <path>: Open without the dialog.
+  const openRecent = useCallback(async (path: string) => {
+    if (useHarnessStore.getState().dirty && !window.confirm('Discard unsaved changes?')) return
+    const res = await window.api.openRecentDocument(path)
+    if ('error' in res) window.alert(`Could not open file:\n${res.error}`)
+    else loadOpened(res)
   }, [])
 
   const newDoc = useCallback(() => {
@@ -172,9 +215,11 @@ export function useFileOps(): {
     newDocument()
   }, [])
 
-  const exportPdf = useCallback(async (images: PartImages = {}) => {
+  const exportPdf = useCallback(async (images: PartImages = {}, opts: { tileA4?: boolean } = {}) => {
     const { doc, filePath } = useHarnessStore.getState()
     const base = exportBase(filePath)
+    // "Tile on A4" is offered for the 297 mm roll only; main cuts the drawing part.
+    const tileA4 = !!opts.tileA4 && doc.drawing.sheet.paper === 'Plotter297'
     // Pagination happens inside the try as well: a builder throwing on an odd
     // document must surface as the same alert, not an unhandled rejection.
     try {
@@ -194,12 +239,14 @@ export function useFileOps(): {
       const out = buildExport(doc, withDataUris(images, dataUrls), { logoDataUri: logo ?? undefined })
       const title = pdfTitle(doc, base)
       const written = await window.api.exportPdf({
-        parts: out.parts.map((p) => ({
+        // Part 0 is the 1:1 drawing page (`DrawingSetOutput.parts`).
+        parts: out.parts.map((p, i) => ({
           html: pageSetToHtml(p, title),
           widthMm: p.sheet.wMm,
-          heightMm: p.sheet.hMm
+          heightMm: p.sheet.hMm,
+          ...(tileA4 && i === 0 ? { tileA4: true } : {})
         })),
-        defaultPath: `${base}-drawing-set.pdf`,
+        defaultPath: `${base}-drawing-set${tileA4 ? '-A4' : ''}.pdf`,
         title: 'Export drawing set (PDF)'
       })
       // The export dialog's summary is built synchronously from the plan and
@@ -227,5 +274,5 @@ export function useFileOps(): {
     if (written) window.alert(`Exported:\n${written.join('\n')}`)
   }, [])
 
-  return { open, save, saveAs, newDoc, exportPdf, exportBom }
+  return { open, openRecent, save, saveAs, newDoc, exportPdf, exportBom }
 }

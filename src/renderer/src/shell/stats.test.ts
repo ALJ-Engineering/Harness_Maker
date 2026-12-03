@@ -57,6 +57,8 @@ describe('docStats', () => {
     expect(docStats(doc).sheetLabel).toBe('A0 P')
     doc.drawing.sheet = { paper: 'Plotter', orientation: 'landscape', lengthMm: 2600 }
     expect(docStats(doc).sheetLabel).toBe('Plotter 914×2600 L')
+    doc.drawing.sheet = { paper: 'Plotter297', orientation: 'landscape', lengthMm: 1200 }
+    expect(docStats(doc).sheetLabel).toBe('Plotter 297×1200 L')
   })
 
   /**

@@ -1,14 +1,16 @@
 import { describe, it, expect } from 'vitest'
 import { documentToFormboard } from './toFormboard'
 import { documentToFlow } from './toFlow'
-import type { BlockNodeData, SheetNodeData } from './toFlow'
+import type { BlockNodeData, SheetNodeData, TreatmentsNodeData } from './toFlow'
 import { planBoard, TABLE_PAD } from '@shared/print/board'
 import { sheetMm } from '@shared/print/sheet'
 import { renderTable, TABLE_STYLE_SHEET } from '@shared/print/tables'
 import { renderBoardPage } from '@shared/print/template'
+import { renderTreatments } from '@shared/export/svg'
 import { computeFormboard } from '@shared/model/formboard'
 import { demoDocument, emptyDocument } from '@shared/model/document'
 import type { HarnessDocument } from '@shared/model/schema'
+import { IPC_620_LENGTH_TOLERANCE } from '@shared/model/schema'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -442,6 +444,72 @@ describe('board furniture', () => {
     )
     for (const id of ['__sheet', '__bom', `tbl:${t0.id}`])
       expect(nodes.find((n) => n.id === id)!.deletable).toBe(false)
+  })
+
+  it('sleeves get one inert __treatments node drawing the printed band and callout', () => {
+    const d = demoDocument()
+    expect(documentToFormboard(d).nodes.some((n) => n.id === '__treatments')).toBe(false)
+    const seg = d.segments[0]
+    const wireId = d.wireRoutes.find((r) => r.path.includes(seg.id))!.wireId
+    d.sleeving = [
+      { id: 'sl', target: { type: 'wire', wireId }, span: { segmentIds: [seg.id] }, sleevingType: 'pvc', size: '5mm', color: 'BK' }
+    ]
+    const layout = computeFormboard(d)
+    const n = documentToFormboard(d).nodes.find((x) => x.id === '__treatments')!
+    expect(n.type).toBe('formboardTreatments')
+    expect([n.draggable, n.selectable, n.deletable, n.focusable]).toEqual([false, false, false, false])
+    // Above the sheet (-10), under the segment edges and body dots (0): the wire stays on top of the band.
+    expect(n.zIndex).toBe(-5)
+    const data = n.data as TreatmentsNodeData
+    expect(data.svg).toBe(renderTreatments(layout.treatments))
+    // The band only: its callout is a draggable text node.
+    expect(data.svg).not.toContain('<text')
+    expect(n.position).toEqual({ x: data.x, y: data.y })
+    const callout = documentToFormboard(d).nodes.find((x) => x.id === 'txt:sleeve:sl:0')!
+    expect(callout.type).toBe('formboardText')
+    expect(callout.data.svg).toContain('>SL1 PVC tube 5mm BK 320 mm [1]</text>')
+    const r = layout.treatments[0].callouts![0].rect
+    expect(callout.position).toEqual({ x: r.x, y: r.y })
+    // The printed page carries the same band markup and the callout text.
+    const page = renderBoardPage(d, planBoard(d, sheetMm(d.drawing.sheet), layout), {}, layout, { pageNoStart: 1, pageCount: 1 }).svg
+    expect(page).toContain(data.svg)
+    expect(page).toContain('>SL1 PVC tube 5mm BK 320 mm [1]</text>')
+  })
+
+  it('every formboard text is a draggable txt: node at its layout box; a moved one is marked and gets a leader', () => {
+    const d = demoDocument()
+    const layout = computeFormboard(d)
+    const nodes = documentToFormboard(d).nodes
+    for (const t of layout.texts) {
+      const n = nodes.find((x) => x.id === `txt:${t.key}`)!
+      expect(n.type).toBe('formboardText')
+      expect(n.position).toEqual({ x: t.box.x, y: t.box.y })
+      expect(n.draggable).not.toBe(false)
+      expect(n.data.moved).toBe(false)
+    }
+    expect(nodes.some((x) => x.id === '__textLeaders')).toBe(false)
+    const key = layout.texts.find((t) => t.kind === 'body')!.key
+    d.drawing.blocks = { textOffsets: { [key]: { x: 20, y: 10 } } }
+    const moved = documentToFormboard(d).nodes
+    expect(moved.find((x) => x.id === `txt:${key}`)!.data.moved).toBe(true)
+    expect(moved.find((x) => x.id === '__textLeaders')!.data.svg).toContain('class="text-leader"')
+  })
+
+  it('a tolerance table gets a toleranceBlock node that the printed page draws too', () => {
+    const d = demoDocument()
+    expect(documentToFormboard(d).nodes.some((n) => n.type === 'toleranceBlock')).toBe(false)
+    d.drawing.toleranceTable = { bands: IPC_620_LENGTH_TOLERANCE.map((b) => ({ ...b })) }
+    const layout = computeFormboard(d)
+    const plan = planBoard(d, sheetMm(d.drawing.sheet), layout)
+    const tol = plan.tolerance!
+    const n = documentToFormboard(d).nodes.find((x) => x.type === 'toleranceBlock')!
+    expect(n.id).toBe('__tolerance')
+    expect(n.deletable).toBe(false)
+    expect(n.position).toEqual({ x: tol.rect.x, y: tol.rect.y })
+    const svg = renderTable(0, 0, tol.spec!.cols, tol.spec!.rows, TABLE_STYLE_SHEET, { title: tol.title }).svg
+    expect((n.data as BlockNodeData).svg).toBe(svg)
+    const page = renderBoardPage(d, plan, {}, layout, { pageNoStart: 1, pageCount: 1 }).svg
+    expect(page).toContain(`data-block="tolerance" transform="translate(${tol.rect.x} ${tol.rect.y})">${svg}</g>`)
   })
 
   it('a body with a part image gets a pictureBlock node whose SVG IS the printed one', () => {

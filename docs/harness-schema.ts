@@ -64,6 +64,7 @@ export interface Connector {
   gender?: "male" | "female" | "hybrid";
   mates?: Id;             // optional: connector this mates with
   cavities: Cavity[];     // any number
+  accessories?: PartRef[]; // loose parts with this connector, in no cavity (cover, dust cap, boot); one entry per piece (0.6.4)
   notes?: string;
 }
 
@@ -138,11 +139,11 @@ export interface Cable {
 
 // ──────────────────────────── Layout overlay ────────────────────────────
 
-export type PaperSize = "A4" | "A3" | "A2" | "A1" | "A0" | "Plotter";
+export type PaperSize = "A4" | "A3" | "A2" | "A1" | "A0" | "Plotter" | "Plotter297";
 export interface SheetConfig {
   paper: PaperSize;
   orientation: "portrait" | "landscape";
-  /** Roll length in mm — meaningful only for "Plotter" (width fixed at 914). Default 2000, min 914, max 5000. */
+  /** Roll length in mm — meaningful only for a roll: "Plotter" (914 mm wide, min 914) or "Plotter297" (297 mm wide, min 297). Default 2000, max 5000. */
   lengthMm?: number;
 }
 
@@ -195,6 +196,30 @@ export interface DrawingBlocks {
    * be rotated, and pinning one must not freeze its orientation.
    */
   pictureView?: Record<Id, PictureView>;
+  /** Pinned top-left of the length-tolerance block, MODEL mm. */
+  tolerance?: Vec2;
+  /** Dragged formboard texts: MODEL-mm delta from the auto position, keyed body:/len:/sleeve:<id>:<piece>/twist:/label:<id> (0.6.5). */
+  textOffsets?: Record<string, Vec2>;
+}
+
+/**
+ * One band of the length-tolerance table: a wire up to `upToMm` long
+ * (inclusive; absent = everything longer than the band before) may be `plus`
+ * longer and `minus` shorter than drawn, in mm, or with `unit: "%"` in percent
+ * of its length.
+ */
+export interface LengthToleranceBand {
+  upToMm?: Mm;
+  plus: number;
+  minus: number;
+  unit: "mm" | "%";
+}
+
+/** The length-tolerance table printed on the drawing sheet. New tables start from IPC/WHMA-A-620 Table 11-1. */
+export interface ToleranceTable {
+  /** Banner text. Absent = "Length tolerance (IPC/WHMA-A-620)". */
+  title?: string;
+  bands: LengthToleranceBand[];
 }
 
 export interface DrawingConfig {
@@ -207,6 +232,8 @@ export interface DrawingConfig {
   /** @deprecated read-only compatibility; never written. */
   sheets?: SheetConfig[];
   titleBlock?: TitleBlock;
+  /** Absent = no tolerance table on the sheet. */
+  toleranceTable?: ToleranceTable;
   blocks?: DrawingBlocks;
 }
 
@@ -217,7 +244,7 @@ export interface Placement {
   pos: Vec2;
   schematicPos?: Vec2;     // schematic diagram position; falls back to `pos` if unset
   rotation?: Degrees;      // schematic only — a formboard dot has no rotation
-  schematicExitSide?: "left" | "right" | "top" | "bottom"; // schematic pin exit side; falls back to right
+  schematicExitSide?: "left" | "right" | "top" | "bottom" | "nearest"; // schematic pin exit side; falls back to right. "nearest": each wire leaves its pin row on the side (left/right) facing its other end — inline parts
   schematicPinOrderReversed?: boolean; // schematic only: mirror the symbol top↔bottom (last pin on top); absent = natural order (0.5.2)
 }
 

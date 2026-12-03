@@ -98,9 +98,11 @@ Exact field types are in `harness-schema.ts`. Below is each entity's role plus t
 
 ### Layout overlay (all coordinates in mm)
 
-**DrawingConfig** — `units` fixed to `"mm"`; `printScale` fixed to `1`; `sheet` is the paper/orientation of the ONE fixed **1:1 drawing sheet** (A4–A0, or `Plotter` = a 914 mm roll whose length is the typed `sheet.lengthMm`, 914–5000 mm, default 2000; the export prints it as-is, the export dialog has no paper picker). `sheetOrigin?` (0.6.0) is the model-mm top-left of the sheet's printable area; absent, the planner frames the harness, and the app pins it on open/new so the sheet never moves (the CLI never writes it). The BOM / Wiring Table / Cutlist pages are **always A4 landscape** (`DOCUMENT_PAGE_SHEET`, print code — not user data). Optional typed `titleBlock` (title / part number / description / revision, four `Approval` name+date pairs, confidentiality text) and optional `blocks`.
+**DrawingConfig** — `units` fixed to `"mm"`; `printScale` fixed to `1`; `sheet` is the paper/orientation of the ONE fixed **1:1 drawing sheet** (A4–A0, or `Plotter` = a 914 mm roll whose length is the typed `sheet.lengthMm`, 914–5000 mm, default 2000, or `Plotter297` = a 297 mm roll, 297–5000 mm; the export prints it as-is, the export dialog has no paper picker). `sheetOrigin?` (0.6.0) is the model-mm top-left of the sheet's printable area; absent, the planner frames the harness, and the app pins it on open/new so the sheet never moves (the CLI never writes it). The BOM / Wiring Table / Cutlist pages are **always A4 landscape** (`DOCUMENT_PAGE_SHEET`, print code — not user data). Optional typed `titleBlock` (title / part number / description / revision, four `Approval` name+date pairs, confidentiality text) and optional `blocks`.
 
 **DrawingBlocks** (`drawing.blocks`) — the top-left positions, in **model mm**, of drawing blocks the user has **dragged**: `pinout[id]` per pinout table — keyed by **connector *or* free-terminal** id, because a ring lug on a stud gets a pinout table exactly like a housing does — and `bom` for the BOM summary block. An absent entry means *auto-placed*: `planBoard` positions it, and a pinned one is taken verbatim and becomes an obstacle every auto-placed block dodges. Layout-layer data throughout: geometry keyed by an electrical id, never connectivity. A pin whose id no longer exists (only reachable by hand-editing the file) is dropped on load with a `invalid drawing-block position dropped` migration note. `picture[id]` is the third kind, keyed by connector, free-terminal **or splice** id — a splice has a part and therefore a photo, but no pinout table.
+
+**ToleranceTable** (`drawing.toleranceTable`, schema 0.6.2) — the drawing's **length-tolerance table**, printed as its own block on the sheet; absent = no table. Each band says how much longer (`plus`) and shorter (`minus`) than drawn a wire up to `upToMm` long may be, in mm or `%` of its length; the band without `upToMm` covers everything longer. Turned on from Document Properties (**Length tolerance → + Add**), it starts from IPC/WHMA-A-620's cable/wire length tolerances (Table 11-1): +25 mm up to 300 mm, +50 mm up to 1.5 m, +100 mm up to 3 m, +150 mm up to 7.5 m and +5 % beyond, never shorter — all editable, with **Reset to IPC/WHMA-A-620** to go back. It is placed right above the title block when that spot is free and can be dragged like the BOM block (`blocks.tolerance`).
 
 **Part pictures** — a body's dot may carry a **product photo** of its primary part (connector housing, terminal part, splice part), drawn as its own draggable block beside the dot exactly like a pinout table. The image is **not in the document**: it is looked up by `PartRef.partNumber` in the `images/` folder of the parts library the user points the app at (`Settings ▸ Parts library folder…`), so a photo added once is shared by every harness and every engineer with that folder. Adding one is picking or dropping a file on the dot; the app copies it into the folder as `<sanitised part number>.<png|jpg>`. The document stores only the pinned block position. A body whose part has no photo simply gets no block, and the export dialog says how many are missing.
 
@@ -166,7 +168,7 @@ Implement and test these explicitly:
 ## 7. 1:1 print (one fixed sheet)
 
 - The drawing is authored in **real millimetres**. The on-screen canvas may zoom freely, but **build-template print scale is locked at 1:1 — never "fit to page."**
-- Output target is **one sheet, A4 through A0 or a 914 mm plotter roll** (length typed, 914–5000 mm). The sheet is fixed in model space; anything that does not fit is **flagged `outside-sheet`, never accommodated** — the user picks a bigger sheet.
+- Output target is **one sheet, A4 through A0 or a 914 mm or 297 mm plotter roll** (length typed, from the roll width up to 5000 mm). The sheet is fixed in model space; anything that does not fit is **flagged `outside-sheet`, never accommodated** — the user picks a bigger sheet.
 - **Reversal (user decision 2026-10-27):** earlier versions tiled the drawing across A4–A1 sheets with registration/overlap marks, sizing the grid from the content. Reason for reversing: a sheet that moves and grows with the content makes layout planning impossible. Tiling, `TILE_OVERLAP`, registration marks, `MAX_TILES` and `block-outside-tiles:` are gone.
 - A printed segment's length must equal its true modelled length, so the printout works as a build template.
 
@@ -180,7 +182,8 @@ not-to-scale sheet can reach the bench by mistake.
 1. **Drawing page — one 1:1 sheet** at `drawing.sheet` (A4–A0 or plotter, default **A3
    landscape**, chosen in Document Properties; the plotter length field appears there too).
    The board — harness at true mm, per-connector/free-terminal **pinout tables**, part
-   pictures, the **BOM summary block** and the **title block** (150 × 30 mm) — is drawn
+   pictures, the **BOM summary block**, the optional **length-tolerance block** and the
+   **title block** (150 × 30 mm) — is drawn
    on that one sheet, clipped to its printable area; there are no tiles, overlap bands or
    registration marks. The info strip carries `Drawing` on the left and
    `1:1 — verify scale bar = 100 mm · Page N of M` on the right, above a **page-space 100 mm
@@ -197,6 +200,8 @@ the same plan** — what you see is what prints. Blocks are auto-placed (dodging
 runs, run labels, each other and the title block) until the user drags one, which pins it in
 `drawing.blocks`; a pinned block is placed verbatim and never moved, only warned about.
 Right-click a pinned block → *Reset position (auto-place)*.
+
+Every formboard text — connector / terminal / splice designators, run lengths (wire counts on bundles), sleeve callouts, twist lay lengths and label texts — can be dragged too. The move is stored as an offset from its auto position (`drawing.blocks.textOffsets`), so it follows its connector or run, prints exactly where it sits on the canvas, and gets a thin leader to its owner once it is more than 6 mm away. Right-click a moved text → *Reset position (auto-place)* or *Reset all text positions*. A plain click on a run length still types a new length.
 
 **Plan warnings are never printed.** `table-overlap:<id>`, `table-over-wire:<id>` and
 `title-block-over-content` and the **`outside-sheet:<kind>:<id>`** codes come out on `DrawingSetOutput.warnings` and surface where they can

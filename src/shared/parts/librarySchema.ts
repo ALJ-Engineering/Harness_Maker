@@ -7,10 +7,10 @@ import { sanitisePartNumber } from './images'
  * document references parts by `PartRef` only and must open without any
  * library present. Versioned independently.
  */
-export const LIBRARY_VERSION = '1.1.0'
+export const LIBRARY_VERSION = '1.2.0'
 
 export const PART_KINDS = [
-  'connector', 'pin', 'seal', 'plug',
+  'connector', 'pin', 'seal', 'plug', 'accessory',
   'terminal', 'splice',
   'wire', 'cable', 'sleeving', 'tape', 'tie'
 ] as const
@@ -37,6 +37,18 @@ export interface LibraryCableCore {
 
 export type GaugeRange = [min: number, max: number]
 
+/**
+ * A connector housing's face view (1.2.0): which side the picture
+ * `images/<stem>.face.<ext>` shows, and how wide it prints. Without `side` the
+ * picture is not drawn — the two sides are mirror images, so an unlabelled view
+ * is a wiring error waiting to happen.
+ */
+export interface LibraryFaceView {
+  side: 'wire' | 'mating'
+  /** Printed width on the formboard, mm. Absent = the app default. */
+  widthMm?: number
+}
+
 export interface LibraryPart {
   libraryVersion: string
   partNumber: string
@@ -45,7 +57,12 @@ export interface LibraryPart {
   manufacturer?: string
   datasheetUrl?: string
   notes?: string
-  connector?: { gender?: 'male' | 'female' | 'hybrid'; matesWith?: string; cavities: LibraryCavity[] }
+  connector?: {
+    gender?: 'male' | 'female' | 'hybrid'
+    matesWith?: string
+    cavities: LibraryCavity[]
+    faceView?: LibraryFaceView
+  }
   terminal?: { kind: FreeTerminalKind; studMm?: number; gaugeMm2?: GaugeRange }
   splice?: { kind: SpliceKind; gaugeMm2?: GaugeRange }
   pin?: { gaugeMm2?: GaugeRange }
@@ -160,7 +177,7 @@ export function parseLibraryPart(
 
   // The file's own `libraryVersion` field is ignored and overwritten with the
   // running app's `LIBRARY_VERSION`. 1.1.0 is additive (the optional `cable`
-  // block), so no major-version gate is needed yet; add one here (read
+  // block), as is 1.2.0 (the optional `connector.faceView`), so no major-version gate is needed yet; add one here (read
   // `raw.libraryVersion`, refuse or migrate an incompatible major) when the format
   // first changes incompatibly.
   const part: LibraryPart = { libraryVersion: LIBRARY_VERSION, partNumber, kind, description: raw.description }
@@ -180,6 +197,14 @@ export function parseLibraryPart(
     if (gender && GENDERS.includes(gender)) part.connector.gender = gender as 'male' | 'female' | 'hybrid'
     const mates = optStr(raw.connector.matesWith)
     if (mates) part.connector.matesWith = mates
+    const fv = raw.connector.faceView
+    // Lenient like the rest of the block: an unknown side drops the face view
+    // (it would print unlabelled), a bad width drops just the width.
+    if (isRec(fv) && (fv.side === 'wire' || fv.side === 'mating')) {
+      part.connector.faceView = { side: fv.side }
+      const w = optNum(fv.widthMm)
+      if (w !== undefined && w > 0) part.connector.faceView.widthMm = w
+    }
   }
   if (kind === 'terminal' && isRec(raw.terminal)) {
     const k = optStr(raw.terminal.kind)

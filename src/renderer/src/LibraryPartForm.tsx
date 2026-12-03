@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FreeTerminalKind, GaugeUnit, SpliceKind } from '@shared/model/schema'
 import { newLibraryPart, type LibraryCableCore, type LibraryCavity, type LibraryPart, type PartKind } from '@shared/parts/librarySchema'
 import { PART_KINDS } from '@shared/parts/librarySchema'
-import { sanitisePartNumber } from '@shared/parts/images'
+import { faceImageKey, sanitisePartNumber } from '@shared/parts/images'
 import { Field, NumberEdit, SelectEdit, TextEdit } from './panel/fields'
 import { PictureRow } from './panel/PictureRow'
 import type { PartsLibrary } from './usePartsLibrary'
@@ -15,6 +15,12 @@ const GENDER_OPTS: { value: '' | 'male' | 'female' | 'hybrid'; label: string }[]
   { value: 'male', label: 'male' },
   { value: 'female', label: 'female' },
   { value: 'hybrid', label: 'hybrid' }
+]
+
+const FACE_SIDE_OPTS: { value: '' | 'wire' | 'mating'; label: string }[] = [
+  { value: '', label: '(no face view)' },
+  { value: 'wire', label: 'wire side' },
+  { value: 'mating', label: 'mating side' }
 ]
 
 const TERMINAL_KIND_OPTS: { value: FreeTerminalKind; label: string }[] = [
@@ -225,6 +231,7 @@ export function LibraryPartForm({
 
   const pn = draft.partNumber
   const image = pn ? parts.byStem[sanitisePartNumber(pn)] : undefined
+  const faceImage = pn ? parts.byStem[sanitisePartNumber(faceImageKey(pn))] : undefined
   const hasDatasheet = pn ? library.hasDatasheet(pn) : false
 
   return (
@@ -301,6 +308,71 @@ export function LibraryPartForm({
               setDraft((d) => ({ ...d, connector: { ...(d.connector ?? { cavities: [] }), cavities } }))
             }
           />
+          {/* The face view: the housing end-on, cavities numbered, pin 1 marked.
+              Printed beside the photo on the formboard, labelled with its side. */}
+          <Field label="Face view shows">
+            <SelectEdit
+              value={draft.connector?.faceView?.side ?? ''}
+              options={FACE_SIDE_OPTS}
+              onCommit={(v) =>
+                setDraft((d) => {
+                  const c = { ...(d.connector ?? { cavities: [] }) }
+                  if (v === '') delete c.faceView
+                  else c.faceView = { ...c.faceView, side: v }
+                  return { ...d, connector: c }
+                })
+              }
+            />
+          </Field>
+          {draft.connector?.faceView && (
+            <Field label="Face view width (mm)">
+              <NumberEdit
+                value={draft.connector.faceView.widthMm}
+                optional
+                min={0}
+                onCommit={(v) =>
+                  setDraft((d) => {
+                    const c = { ...(d.connector ?? { cavities: [] }) }
+                    if (!c.faceView) return d
+                    const fv = { ...c.faceView }
+                    if (v === undefined || v <= 0) delete fv.widthMm
+                    else fv.widthMm = v
+                    return { ...d, connector: { ...c, faceView: fv } }
+                  })
+                }
+              />
+            </Field>
+          )}
+          <Field label="Face view picture">
+            {!pn ? (
+              <span className="panel__hint">set a part number first</span>
+            ) : (
+              <div className="picture-row">
+                {faceImage ? (
+                  <img className="picture-row__thumb" src={faceImage.href} alt="" />
+                ) : (
+                  <span className="panel__hint">no face view</span>
+                )}
+                <button className="panel__add" onClick={() => void parts.importFor(faceImageKey(pn))}>
+                  Choose…
+                </button>
+                {faceImage && (
+                  <button
+                    className="panel__add"
+                    onClick={() => {
+                      if (window.confirm(`Remove the face view for ${pn} from the library?`))
+                        void parts.remove(faceImageKey(pn))
+                    }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            )}
+          </Field>
+          {faceImage && !draft.connector?.faceView && (
+            <p className="panel__hint">Pick the side the face view shows, or it is not printed.</p>
+          )}
         </>
       )}
 
