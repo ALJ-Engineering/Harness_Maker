@@ -1,7 +1,7 @@
 import type { HarnessDocument, Id } from '@shared/model/schema'
 import { computeFormboard } from '@shared/model/formboard'
 import { labelTrack, projectFraction } from '@shared/model/treatments'
-import type { AnchorMove, BlockMove, HarnessState, PaneView } from '../store'
+import type { AnchorMove, BlockMove, HarnessState, PaneView, TextMove } from '../store'
 import type { FlowNode } from '../flow/toFlow'
 
 /**
@@ -50,7 +50,9 @@ export function dragOutcome(
         n.type !== 'toleranceBlock' &&
         n.type !== 'pictureBlock' &&
         n.type !== 'formboardSheet' &&
-        n.type !== 'formboardTreatments'
+        n.type !== 'formboardTreatments' &&
+        n.type !== 'formboardText' &&
+        n.type !== 'formboardTextLeaders'
     )
     .map((n) => ({ refId: n.id, pos: { x: n.position.x, y: n.position.y } }))
   // Labels: an anchored label is a dot ON the wire — its node position IS the
@@ -107,6 +109,28 @@ export function dragOutcome(
       if (n.type === 'pictureBlock') return { kind: 'picture', id: n.id.slice('pic:'.length), pos }
       return { kind: 'pinout', id: n.id.slice('tbl:'.length), pos }
     })
+  // Formboard texts: a dropped text stores its offset from where the
+  // auto-placement puts it NOW (after this drag's own node moves, so a text
+  // dragged together with its connector keeps the offset it had). A free
+  // label's text moves the label itself: its `pos` is the text's baseline start.
+  const textNodes = dragged.filter((n) => n.type === 'formboardText')
+  const textMoves: TextMove[] = []
+  if (textNodes.length) {
+    const geomDoc = mode === 'formboard' ? withNodeMoves(doc, nodeMoves) : doc
+    const auto = new Map(computeFormboard(geomDoc).texts.map((t) => [t.key, t.autoBox]))
+    for (const n of textNodes) {
+      if (n.type !== 'formboardText') continue
+      const { key, freeLabelId, baseline } = n.data
+      if (freeLabelId) {
+        if (!freeMoves.some((m) => m.id === freeLabelId))
+          freeMoves.push({ id: freeLabelId, pos: { x: n.position.x, y: n.position.y + baseline } })
+        continue
+      }
+      const a = auto.get(key)
+      if (!a) continue
+      textMoves.push({ key, offset: { x: n.position.x - a.x, y: n.position.y - a.y } })
+    }
+  }
   // One gesture = one undo entry (B5): node moves, free-label moves,
   // anchored-label slides and block pins from the SAME drag-stop all fold
   // into one commit.
@@ -117,7 +141,8 @@ export function dragOutcome(
       target: mode === 'formboard' ? 'physical' : 'schematic',
       labelMoves: freeMoves,
       anchorMoves,
-      blockMoves
+      blockMoves,
+      textMoves
     }
   }
 }

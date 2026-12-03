@@ -462,15 +462,37 @@ describe('board furniture', () => {
     expect(n.zIndex).toBe(-5)
     const data = n.data as TreatmentsNodeData
     expect(data.svg).toBe(renderTreatments(layout.treatments))
-    expect(data.svg).toContain('>SL1 PVC tube 5mm BK 320 mm [1]</text>')
+    // The band only: its callout is a draggable text node.
+    expect(data.svg).not.toContain('<text')
     expect(n.position).toEqual({ x: data.x, y: data.y })
-    // The box holds the callout.
+    const callout = documentToFormboard(d).nodes.find((x) => x.id === 'txt:sleeve:sl:0')!
+    expect(callout.type).toBe('formboardText')
+    expect(callout.data.svg).toContain('>SL1 PVC tube 5mm BK 320 mm [1]</text>')
     const r = layout.treatments[0].callouts![0].rect
-    expect(r.x).toBeGreaterThanOrEqual(data.x)
-    expect(r.y + r.h).toBeLessThanOrEqual(data.y + data.h + 1e-9)
-    // The printed page carries the same markup.
+    expect(callout.position).toEqual({ x: r.x, y: r.y })
+    // The printed page carries the same band markup and the callout text.
     const page = renderBoardPage(d, planBoard(d, sheetMm(d.drawing.sheet), layout), {}, layout, { pageNoStart: 1, pageCount: 1 }).svg
     expect(page).toContain(data.svg)
+    expect(page).toContain('>SL1 PVC tube 5mm BK 320 mm [1]</text>')
+  })
+
+  it('every formboard text is a draggable txt: node at its layout box; a moved one is marked and gets a leader', () => {
+    const d = demoDocument()
+    const layout = computeFormboard(d)
+    const nodes = documentToFormboard(d).nodes
+    for (const t of layout.texts) {
+      const n = nodes.find((x) => x.id === `txt:${t.key}`)!
+      expect(n.type).toBe('formboardText')
+      expect(n.position).toEqual({ x: t.box.x, y: t.box.y })
+      expect(n.draggable).not.toBe(false)
+      expect(n.data.moved).toBe(false)
+    }
+    expect(nodes.some((x) => x.id === '__textLeaders')).toBe(false)
+    const key = layout.texts.find((t) => t.kind === 'body')!.key
+    d.drawing.blocks = { textOffsets: { [key]: { x: 20, y: 10 } } }
+    const moved = documentToFormboard(d).nodes
+    expect(moved.find((x) => x.id === `txt:${key}`)!.data.moved).toBe(true)
+    expect(moved.find((x) => x.id === '__textLeaders')!.data.svg).toContain('class="text-leader"')
   })
 
   it('a tolerance table gets a toleranceBlock node that the printed page draws too', () => {

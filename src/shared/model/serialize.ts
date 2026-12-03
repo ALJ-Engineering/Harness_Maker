@@ -16,6 +16,7 @@ import type {
 import { DEFAULT_SHEET, PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, SCHEMA_VERSION, isRollPaper, plotterMinLengthMm } from './schema'
 import { emptyDocument } from './document'
 import { backfillDesignators } from './designators'
+import { cleanTextOffsets } from './textOffsets'
 import { LABEL_FONT, estTextWidthMm, sortedCavities } from './anchors'
 import { bodyKey, endpointBodyId } from './endpoints'
 // One definition of "identity" for the loader, the store and the renderer.
@@ -216,6 +217,7 @@ function validateBlocks(
     if (isVec2(r.tolerance)) out.tolerance = { x: r.tolerance.x, y: r.tolerance.y }
     else dropped = true
   }
+  // `textOffsets` is checked later, against the whole migrated document.
   return { blocks: Object.keys(out).length ? out : undefined, dropped }
 }
 
@@ -597,6 +599,18 @@ export function parseDocumentWithNotes(text: string): ParsedDocument {
 
   const assigned = backfillDesignators(doc)
   if (assigned > 0) migrated.push(`designators assigned to ${assigned} terminals/splices`)
+
+  // Dragged formboard texts: checked on the ASSEMBLED, migrated document — a key
+  // names a body, segment, sleeve, twist or label, and the 0.3 → 0.4 migration
+  // re-keys segments. Same owner rules as the store's drag commit.
+  const rawOffsets = (rawBlocks as { textOffsets?: unknown } | undefined)?.textOffsets
+  if (rawOffsets !== undefined) {
+    const t = cleanTextOffsets(doc, rawOffsets)
+    if (t.dropped) migrated.push('invalid text position dropped')
+    const blocks = doc.drawing.blocks
+    if (Object.keys(t.offsets).length) doc.drawing.blocks = { ...blocks, textOffsets: t.offsets }
+    else if (blocks && Object.keys(blocks).length === 0) delete doc.drawing.blocks
+  }
 
   return { doc, migrated }
 }

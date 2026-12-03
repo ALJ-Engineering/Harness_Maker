@@ -250,6 +250,7 @@ describe('planBoard', () => {
       branchPoints: [],
       treatments: [],
       labels: [],
+      texts: [],
       // Harness min corner is (0,0) — so the framed contentOrigin is
       // (−GUTTER, −GUTTER) and `tbx`/`tby` above are exactly where the title
       // block lands. The max corner makes the content exactly one A1 sheet.
@@ -362,6 +363,7 @@ function wireLayout(segments: FbSegment[]): FbLayout {
     branchPoints: [],
     treatments: [],
     labels: [],
+    texts: [],
     // Sized so the whole board is exactly ONE A1 sheet and the title block lands
     // in the far bottom-right corner, nowhere near the body or its table.
     bbox: { minX: 0, minY: 0, maxX: 793, maxY: 530 }

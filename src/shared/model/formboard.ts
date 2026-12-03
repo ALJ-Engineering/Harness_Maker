@@ -83,10 +83,91 @@ export interface FbTreatment {
   color?: string
 }
 export interface FbLabel { id: Id; kind: LabelKind; text: string; pos: Vec2; leader?: Vec2; bead?: Vec2 }
+
+/** What a formboard text belongs to. */
+export type FbTextKind = 'body' | 'length' | 'sleeve' | 'twist' | 'label'
+
+/** An axis-aligned box in model mm, top-left origin. */
+export interface FbRect { x: number; y: number; w: number; h: number }
+
+/**
+ * One piece of text on the formboard, positioned ONCE here so the canvas and
+ * the print draw it in the same place. `box` is where it is drawn (with the
+ * user's `drawing.blocks.textOffsets` entry applied), `autoBox` where the
+ * auto-placement puts it; a drag stores `box − autoBox` as the offset.
+ */
+export interface FbText {
+  /** Key in `drawing.blocks.textOffsets` (see `textKey`). */
+  key: string
+  kind: FbTextKind
+  text: string
+  box: FbRect
+  autoBox: FbRect
+  /** How the text is set in its box: `start` = left edge, `middle` = centred. */
+  align: 'start' | 'middle'
+  /** Baseline, in mm below `box.y`. */
+  baseline: number
+  fontMm: number
+  bold?: boolean
+  /** Fill colour; absent = the default (black). */
+  fill?: string
+  /**
+   * The point the text belongs to, set when the text has been moved more than
+   * `TEXT_LEADER_MIN_MM` away from its auto position: a thin leader is drawn
+   * from the box to it so a far-moved text still reads as belonging there.
+   */
+  leader?: Vec2
+  /** A FREE label's text: dragging it moves `Label.pos`, not an offset. */
+  freeLabelId?: Id
+}
+
+/** The `drawing.blocks.textOffsets` key of each formboard text. */
+export const textKey = {
+  body: (bodyId: Id): string => `body:${bodyId}`,
+  length: (segmentId: Id): string => `len:${segmentId}`,
+  sleeve: (sleevingId: Id, piece: number): string => `sleeve:${sleevingId}:${piece}`,
+  twist: (twistId: Id): string => `twist:${twistId}`,
+  label: (labelId: Id): string => `label:${labelId}`
+}
+
+/** A text moved further than this (mm) from its auto position gets a leader to its owner. */
+export const TEXT_LEADER_MIN_MM = 6
+
+/** Baseline of a `MIN_FONT` text below the top of its box (the sleeve-callout convention). */
+const SMALL_BASELINE = MIN_FONT * 1.05
+/** Height of a `MIN_FONT` text box. */
+const SMALL_BOX_H = MIN_FONT * 1.4
+
+/** The point of a polyline nearest to `p`. */
+export function nearestOnPolyline(points: Vec2[], p: Vec2): Vec2 | null {
+  let best: Vec2 | null = null
+  let bestD = Infinity
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i], b = points[i + 1]
+    const dx = b.x - a.x, dy = b.y - a.y
+    const len2 = dx * dx + dy * dy
+    const t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0
+    const q = { x: a.x + dx * t, y: a.y + dy * t }
+    const d = Math.hypot(q.x - p.x, q.y - p.y)
+    if (d < bestD) { bestD = d; best = q }
+  }
+  return best ?? points[0] ?? null
+}
+
+/** The point of `box` nearest to `p` — where a leader from the box to `p` starts. */
+export function nearestOnRect(box: FbRect, p: Vec2): Vec2 {
+  return {
+    x: Math.max(box.x, Math.min(p.x, box.x + box.w)),
+    y: Math.max(box.y, Math.min(p.y, box.y + box.h))
+  }
+}
+
 export interface FbLayout {
   bodies: FbBody[]; segments: FbSegment[]
   branchPoints: { id: Id; pos: Vec2 }[]
   treatments: FbTreatment[]; labels: FbLabel[]
+  /** Every text on the board — the one list print and canvas both draw. */
+  texts: FbText[]
   bbox: { minX: number; minY: number; maxX: number; maxY: number }
 }
 
@@ -164,18 +245,39 @@ export function computeFormboard(
   doc: HarnessDocument,
   bom: BomLine[] = computeBom(doc)
 ): FbLayout {
+  const offsets = doc.drawing.blocks?.textOffsets ?? {}
+  const texts: FbText[] = []
+  /** Push a text at `autoBox` shifted by its stored offset; returns the offset applied. */
+  const pushText = (
+    t: Omit<FbText, 'box' | 'autoBox' | 'leader'>,
+    autoBox: FbRect,
+    owner: (box: FbRect) => Vec2 | null
+  ): Vec2 => {
+    const stored = t.freeLabelId ? undefined : offsets[t.key]
+    const off = stored ?? { x: 0, y: 0 }
+    const box = { ...autoBox, x: autoBox.x + off.x, y: autoBox.y + off.y }
+    const text: FbText = { ...t, box, autoBox }
+    if (Math.hypot(off.x, off.y) > TEXT_LEADER_MIN_MM) {
+      const p = owner(box)
+      if (p) text.leader = p
+    }
+    texts.push(text)
+    return off
+  }
+  const centre = (r: FbRect): Vec2 => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 })
+
   const bodies: FbBody[] = []
   const pushBody = (id: Id, kind: FbBody['kind'], name: string): void => {
     const pos = placementPos(doc, id)
     if (!pos) return
     const label = bodyLabel(name, bomItemsForParts(bom, bodyPartNumbers(doc, id)))
-    bodies.push({
-      id,
-      kind,
-      pos,
-      label,
-      labelPos: { x: pos.x + BODY_LABEL_OFFSET.x, y: pos.y + BODY_LABEL_OFFSET.y }
-    })
+    const auto = { x: pos.x + BODY_LABEL_OFFSET.x, y: pos.y + BODY_LABEL_OFFSET.y }
+    const off = pushText(
+      { key: textKey.body(id), kind: 'body', text: label, align: 'start', baseline: LABEL_FONT * 0.85, fontMm: LABEL_FONT, bold: true },
+      { x: auto.x, y: auto.y - LABEL_FONT / 2, w: estTextWidthMm(label, LABEL_FONT), h: LABEL_FONT },
+      () => pos
+    )
+    bodies.push({ id, kind, pos, label, labelPos: { x: auto.x + off.x, y: auto.y + off.y } })
   }
   for (const c of doc.connectors) pushBody(c.id, 'connector', c.designator)
   for (const ft of doc.freeTerminals) {
@@ -221,6 +323,23 @@ export function computeFormboard(
       }
     }
     segments.push(seg2)
+    // The run's text: its wire count on a bundle, else its length — centred
+    // over the midpoint, baseline 1.5 mm (bundle) / 1 mm (wire) above it.
+    const runText = seg2.bundle ? String(wireIds.length) : lengthLabel(seg2.lengthMm)
+    if (runText) {
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+      const w = estTextWidthMm(runText, MIN_FONT)
+      const baselineY = mid.y - (seg2.bundle ? 1.5 : 1)
+      pushText(
+        {
+          key: textKey.length(seg.id), kind: 'length', text: runText, align: 'middle',
+          baseline: SMALL_BASELINE, fontMm: MIN_FONT,
+          ...(!seg2.bundle && seg2.broken ? { fill: '#d32f2f' } : {})
+        },
+        { x: mid.x - w / 2, y: baselineY - SMALL_BASELINE, w, h: SMALL_BOX_H },
+        (box) => nearestOnPolyline([a, b], centre(box))
+      )
+    }
   }
 
   // treatments: orientation-aware polyline along the span's segments
@@ -279,16 +398,51 @@ export function computeFormboard(
         rect = sleeveCalloutRect(run, text, k * (MIN_FONT * 1.4 + 0.5))
       }
       callouts.push(rect)
-      return { text, rect }
+      const off = pushText(
+        { key: textKey.sleeve(s.id, q.index), kind: 'sleeve', text, align: 'start', baseline: SMALL_BASELINE, fontMm: MIN_FONT, fill: '#333' },
+        rect,
+        (box) => nearestOnPolyline(run, centre(box))
+      )
+      return { text, rect: { ...rect, x: rect.x + off.x, y: rect.y + off.y } }
     })
     treatments.push({ kind: 'sleeving', points: p, callouts: pieceCallouts, ...(s.color ? { color: s.color } : {}) })
   }
-  for (const t of doc.twists) { const p = spanPoints(t.span); if (p) treatments.push({ kind: 'twist', points: p, layLengthMm: t.layLengthMm }) }
+  for (const t of doc.twists) {
+    const p = spanPoints(t.span)
+    if (!p) continue
+    treatments.push({ kind: 'twist', points: p, layLengthMm: t.layLengthMm })
+    if (t.layLengthMm != null) {
+      // Lay length centred over the span's two ends, baseline 2 mm above.
+      const a = p[0], b = p[p.length - 1]
+      const text = `lay ${Number(t.layLengthMm.toFixed(2))} mm`
+      const w = estTextWidthMm(text, MIN_FONT)
+      const baselineY = (a.y + b.y) / 2 - 2
+      pushText(
+        { key: textKey.twist(t.id), kind: 'twist', text, align: 'middle', baseline: SMALL_BASELINE, fontMm: MIN_FONT, fill: '#9a6500' },
+        { x: (a.x + b.x) / 2 - w / 2, y: baselineY - SMALL_BASELINE, w, h: SMALL_BOX_H },
+        (box) => nearestOnPolyline(p, centre(box))
+      )
+    }
+  }
 
   // labels — an anchored label rides a segment: a bead ON the wire (`bead`, at
   // lerp of the segment's two anchor points) with the text offset by LABEL_OFFSET
   // and a leader between them. Unanchored / branchPoint labels keep their free
   // `pos` (+ optional leader to the target, drawn only in the SVG today).
+  // A label's text is set start-anchored with its baseline on `pos`. An anchored
+  // label already has a leader to its bead, so it never gets a second one; a free
+  // label moves through `Label.pos` itself, never an offset.
+  const pushLabelText = (l: HarnessDocument['labels'][number], at: Vec2, free: boolean): Vec2 => {
+    const text = labelDisplayText(l.kind, l.text)
+    return pushText(
+      {
+        key: textKey.label(l.id), kind: 'label', text, align: 'start', baseline: SMALL_BASELINE, fontMm: MIN_FONT, fill: '#222',
+        ...(free ? { freeLabelId: l.id } : {})
+      },
+      { x: at.x, y: at.y - SMALL_BASELINE, w: estTextWidthMm(text, MIN_FONT), h: SMALL_BOX_H },
+      () => null
+    )
+  }
   const labels: FbLabel[] = doc.labels.map((l) => {
     if (l.anchor) {
       const s = segById.get(l.anchor.segmentId)
@@ -296,7 +450,9 @@ export function computeFormboard(
       const b = s ? anchorOf(s.to) : null
       if (a && b) {
         const bead = lerp(a, b, l.anchor.fraction)
-        const pos = { x: bead.x + LABEL_OFFSET.x, y: bead.y + LABEL_OFFSET.y }
+        const auto = { x: bead.x + LABEL_OFFSET.x, y: bead.y + LABEL_OFFSET.y }
+        const off = pushLabelText(l, auto, false)
+        const pos = { x: auto.x + off.x, y: auto.y + off.y }
         return { id: l.id, kind: l.kind, text: l.text, pos, leader: bead, bead }
       }
     }
@@ -313,6 +469,7 @@ export function computeFormboard(
         if (a && b) leader = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
       }
     }
+    pushLabelText(l, l.pos, true)
     return { id: l.id, kind: l.kind, text: l.text, pos: l.pos, leader }
   })
 
@@ -325,11 +482,17 @@ export function computeFormboard(
   for (const b of branchPoints) { xs.push(b.pos.x); ys.push(b.pos.y) }
   for (const s of segments) { xs.push(s.a.x, s.b.x); ys.push(s.a.y, s.b.y) }
   for (const l of labels) { xs.push(l.pos.x); ys.push(l.pos.y) }
+  // A text the user moved can sit outside everything else: keep it in the box.
+  for (const t of texts) {
+    if (t.box.x === t.autoBox.x && t.box.y === t.autoBox.y) continue
+    xs.push(t.box.x, t.box.x + t.box.w)
+    ys.push(t.box.y, t.box.y + t.box.h)
+  }
   const bbox = xs.length
     ? { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) }
     : { minX: 0, minY: 0, maxX: 100, maxY: 60 }
 
-  return { bodies, segments, branchPoints, treatments, labels, bbox }
+  return { bodies, segments, branchPoints, treatments, labels, texts, bbox }
 }
 
 function lerp(a: Vec2, b: Vec2, t: number): Vec2 {

@@ -1058,15 +1058,21 @@ textarea.pf__input {
 }
 
 /* 4.2px ~= LABEL_FONT at 1 flow unit = 1 mm; React Flow scales it with zoom. */
-.node--fb-dot__label {
-  position: absolute;
-  white-space: nowrap;
-  pointer-events: none;
-  user-select: none;
-  font-size: 4.2px;
-  font-weight: 600;
-  color: #222;
-  transform: translateY(-50%);
+/* A formboard text (designator, run length, sleeve callout, lay length, label):
+   drawn with the print's own <text> markup; drag to move, right-click to reset. */
+.node--fb-text {
+  cursor: grab;
+  outline: 0.3px dashed transparent;
+}
+.node--fb-text:hover {
+  outline-color: #90a4ae;
+}
+.node--fb-text-moved {
+  outline-color: rgba(21, 101, 192, 0.35);
+}
+.node--fb-text-dragging {
+  cursor: grabbing;
+  outline-color: #1976d2;
 }
 
 .node--label {

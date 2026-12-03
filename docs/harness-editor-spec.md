@@ -201,6 +201,8 @@ runs, run labels, each other and the title block) until the user drags one, whic
 `drawing.blocks`; a pinned block is placed verbatim and never moved, only warned about.
 Right-click a pinned block → *Reset position (auto-place)*.
 
+Every formboard text — connector / terminal / splice designators, run lengths (wire counts on bundles), sleeve callouts, twist lay lengths and label texts — can be dragged too. The move is stored as an offset from its auto position (`drawing.blocks.textOffsets`), so it follows its connector or run, prints exactly where it sits on the canvas, and gets a thin leader to its owner once it is more than 6 mm away. Right-click a moved text → *Reset position (auto-place)* or *Reset all text positions*. A plain click on a run length still types a new length.
+
 **Plan warnings are never printed.** `table-overlap:<id>`, `table-over-wire:<id>` and
 `title-block-over-content` and the **`outside-sheet:<kind>:<id>`** codes come out on `DrawingSetOutput.warnings` and surface where they can
 be acted on: a line in the export dialog, a `⚠ n` badge on the canvas sheet node, and — for `outside-sheet` — DRC findings (`ruleId: 'outside-sheet'`, warning; also reported by `harness check`), tested against each item's drawn extent (dot + designator, run + its length label, label text), not an anchor point. The page's
