@@ -293,7 +293,7 @@ describe('documentToSvg — sleeving/twist spans', () => {
     expect(svg).toContain('treatment--twist')
   })
 
-  it('renders the lay length on a twist span when set', () => {
+  it('renders the twist pitch on a twist span when set', () => {
     const d = emptyDocument()
     d.connectors = [
       { id: 'cA', designator: 'A', cavities: [{ id: 'a1', position: '1', status: 'populated' }] },
@@ -312,7 +312,7 @@ describe('documentToSvg — sleeving/twist spans', () => {
     ]
     d.twists = [{ id: 'tw1', wireIds: [], span: { segmentIds: ['seg1'] }, layLengthMm: 25 }]
     const svg = documentToSvg(d)
-    expect(svg).toContain('lay 25 mm')
+    expect(svg).toContain('twisted, pitch 25 mm (40 twists/m)')
   })
 
   it('skips treatments whose segments are unresolved', () => {

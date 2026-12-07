@@ -598,7 +598,7 @@ class Batch {
     this.summary.push(
       `twisted ${ids.map(named).join(', ')}` +
         (span.length ? ` over ${span.length} segment(s)` : ' (not routed yet: the span fills in once they are)') +
-        (op.layLengthMm !== undefined ? `, lay length ${op.layLengthMm} mm` : '')
+        (op.layLengthMm !== undefined ? `, pitch ${op.layLengthMm} mm` : '')
     )
     return []
   }

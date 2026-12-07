@@ -1483,7 +1483,7 @@ function TwistEditor({
           {tw.span.segmentIds.length} seg{len != null ? ` · ${len.toFixed(1)} mm` : ''}
         </span>
       </Field>
-      <Field label="Lay length (mm)">
+      <Field label="Twist pitch (mm)">
         <NumberEdit
           value={tw.layLengthMm}
           optional
@@ -1498,7 +1498,7 @@ function TwistEditor({
       {tw.span.segmentIds.length === 0 && (
         <p className="panel__hint">
           No shared run yet — the span fills in once these wires are co-routed through a common
-          loom limb (add branch points in the formboard). Lay length is recorded for the build.
+          loom limb (add branch points in the formboard). The pitch (one full turn) prints on the drawing with its twists per metre.
         </p>
       )}
     </div>
