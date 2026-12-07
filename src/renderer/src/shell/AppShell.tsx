@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { runDrc } from '@shared/drc'
 import type { EntityRef, Finding } from '@shared/drc'
 import type { HarnessDocument } from '@shared/model/schema'
-import { primaryPartNumber } from '@shared/model/bodyParts'
+import { bodyPartNumbers as bodyPicturePartNumbers } from '@shared/print/exportSet'
 import { pictureInfoLine, warningsCentre } from '@shared/print/drawingSet'
 import { planBoard } from '@shared/print/board'
 import { sheetMm } from '@shared/print/sheet'
@@ -180,14 +180,7 @@ export function AppShell(): React.JSX.Element {
   // a spare entry costs nothing (the planner only draws blocks for bodies the
   // layout placed). Reading the three lists also avoids a third
   // `computeFormboard` per document change.
-  const partNumbers = useMemo(() => {
-    const out: string[] = []
-    for (const b of [...doc.connectors, ...doc.freeTerminals, ...doc.splices]) {
-      const pn = primaryPartNumber(doc, b.id)
-      if (pn && !out.includes(pn)) out.push(pn)
-    }
-    return out
-  }, [doc])
+  const partNumbers = useMemo(() => bodyPicturePartNumbers(doc), [doc])
   // The parts library, listed into memory once and kept in sync with the
   // shared folder; `drcCatalog` is undefined until a folder is chosen so a
   // fresh install isn't flooded with "unresolved part" warnings.

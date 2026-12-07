@@ -72,6 +72,20 @@ export interface FaceImage {
   widthMm?: number
 }
 
+/**
+ * A connector accessory's photo (hood / backshell, cover, boot), drawn in its
+ * own panel to the right of the face view, captioned with its part number.
+ */
+export interface ExtraImage {
+  href: string
+  pxW: number
+  pxH: number
+  caption: string
+}
+
+/** Width (mm) of one accessory panel: the same as the photo's own panel. */
+export const EXTRA_W = 30
+
 /** Bounds on a true-scale photo's width (mm): a hand-edited record cannot make it vanish or eat the sheet. */
 export const PHOTO_W_MIN = 2
 export const PHOTO_W_MAX = 120
@@ -89,6 +103,8 @@ export interface PartImage {
   widthMm?: number
   /** The housing's face view, drawn to the right of the photo (connectors only). */
   face?: FaceImage
+  /** The connector's accessories with a photo, each in a panel right of the face view. */
+  extras?: ExtraImage[]
 }
 
 /** The caption printed under a face view. */
@@ -118,6 +134,14 @@ function faceImgH(face: FaceImage): number {
   const pxH = face.pxH > 0 ? face.pxH : 0
   const h = (w - 2 * PICTURE_PAD) * (pxH / pxW) + 2 * PICTURE_PAD
   return Math.min(FACE_MAX_H, Math.max(PICTURE_MIN_IMG_H, h))
+}
+
+/** Image height (mm) of an accessory panel: its aspect at EXTRA_W, floored and capped like the photo. */
+function extraImgH(e: ExtraImage): number {
+  const pxW = e.pxW > 0 ? e.pxW : 1
+  const pxH = e.pxH > 0 ? e.pxH : 0
+  const h = (EXTRA_W - 2 * PICTURE_PAD) * (pxH / pxW) + 2 * PICTURE_PAD
+  return Math.min(PICTURE_MAX_H, Math.max(PICTURE_MIN_IMG_H, h))
 }
 
 /** Part photos by part number — the picture planner's whole input. */
@@ -185,6 +209,16 @@ export function pictureBlockSize(
   image: PartImage,
   view: PictureView = IDENTITY_VIEW
 ): PictureBlockSize {
+  const base = photoAndFaceSize(image, view)
+  const extras = image.extras ?? []
+  if (extras.length === 0) return base
+  // Accessory panels widen the block on the right and share its image row.
+  const extrasW = extras.length * EXTRA_W
+  const imgH = Math.max(base.imgH, ...extras.map(extraImgH))
+  return { ...base, w: base.w + extrasW, imgH, h: imgH + PICTURE_CAPTION_H, extrasW }
+}
+
+function photoAndFaceSize(image: PartImage, view: PictureView): PictureBlockSize {
   const ih0 = unitHeight(image)
   // Canonised here as well as at every boundary: a stray NaN angle from a
   // hand-edited file would otherwise become NaN block dimensions.
@@ -232,6 +266,8 @@ export interface PictureBlockSize {
   iw: number
   ih: number
   faceW: number
+  /** Total width (mm) of the accessory panels at the right end; absent = none. */
+  extrasW?: number
   /** The photo is drawn at exactly `iw` by `ih` (1:1), never fitted to its panel. */
   trueScale?: boolean
 }
@@ -255,9 +291,10 @@ export function renderPictureBlock(
 ): string {
   const { w, h, imgH, iw, ih } = size
   const faceW = size.faceW
-  // The photo keeps its own fixed-width panel on the left; a face view, when
-  // there is one, gets the rest of the block.
-  const photoW = w - faceW
+  const extrasW = size.extrasW ?? 0
+  // The photo keeps its own panel on the left; then the face view, when there
+  // is one, then one panel per accessory.
+  const photoW = w - faceW - extrasW
   const inner = photoW - 2 * PICTURE_PAD
   const v = normaliseView(view)
   const href = escapeXml(image.href)
@@ -278,6 +315,7 @@ export function renderPictureBlock(
       anchor: 'middle'
     }) +
     (image.face && faceW > 0 ? facePanel(image.face, photoW, faceW, imgH, h) : '') +
+    (extrasW > 0 ? (image.extras ?? []).map((e, i) => extraPanel(e, photoW + faceW + i * EXTRA_W, imgH, h)).join('') : '') +
     `</g>`
   )
 }
@@ -296,6 +334,20 @@ function facePanel(face: FaceImage, x0: number, faceW: number, imgH: number, h: 
       size: MIN_FONT,
       anchor: 'middle',
       weight: 'bold'
+    })
+  )
+}
+
+/** One accessory panel at x = `x0`: a divider, the photo fitted upright, its part number under it. */
+function extraPanel(e: ExtraImage, x0: number, imgH: number, h: number): string {
+  const inner = EXTRA_W - 2 * PICTURE_PAD
+  return (
+    `<line x1="${fmt(x0)}" y1="0" x2="${fmt(x0)}" y2="${fmt(h)}" stroke="#444" stroke-width="0.2"/>` +
+    `<image class="accessory" href="${escapeXml(e.href)}" x="${fmt(x0 + PICTURE_PAD)}" y="${fmt(PICTURE_PAD)}" ` +
+    `width="${fmt(inner)}" height="${fmt(imgH - 2 * PICTURE_PAD)}" preserveAspectRatio="xMidYMid meet"/>` +
+    svgText(x0 + EXTRA_W / 2, imgH + PICTURE_CAPTION_H * 0.7, fitText(e.caption, MIN_FONT, inner), {
+      size: MIN_FONT,
+      anchor: 'middle'
     })
   )
 }

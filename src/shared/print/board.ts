@@ -86,7 +86,7 @@ import {
 } from './tableData'
 import { isIdentityView, normaliseView, pictureBlockSize, type PartImage, type PartImages } from './picture'
 import type { PictureView } from '../model/schema'
-import { primaryPartNumber } from '../model/bodyParts'
+import { accessoryPartNumbers, primaryPartNumber } from '../model/bodyParts'
 import { TITLE_BLOCK_H, TITLE_BLOCK_W } from './titleBlock'
 import { estimateTextWidthMm } from './text'
 
@@ -579,11 +579,18 @@ function sizedPictures(
   const views = doc.drawing.blocks?.pictureView ?? {}
   for (const b of layout.bodies) {
     const pn = primaryPartNumber(doc, b.id)
-    const img = pn ? images[pn] : undefined
-    if (!img) {
+    const photo = pn ? images[pn] : undefined
+    if (!photo) {
       without.push(b.id)
       continue
     }
+    // The connector's accessories (hood, cover, boot) print in the same block.
+    // Per body, not per housing: two of one housing can carry different ones.
+    const extras = accessoryPartNumbers(doc, b.id).flatMap((a) => {
+      const e = images[a]
+      return e ? [{ href: e.href, pxW: e.pxW, pxH: e.pxH, caption: a }] : []
+    })
+    const img: PartImage = extras.length ? { ...photo, extras } : photo
     // A turned photo has a different bounding box, so the ROTATED size is what
     // the rect must reserve — a block sized upright and drawn on its side would
     // print outside its own frame.

@@ -1,6 +1,6 @@
 import type { HarnessDocument } from '../model/schema'
 import { computeFormboard } from '../model/formboard'
-import { primaryPartNumber } from '../model/bodyParts'
+import { accessoryPartNumbers, primaryPartNumber } from '../model/bodyParts'
 import { faceImageKey } from '../parts/images'
 import type { PartImages } from './picture'
 
@@ -58,17 +58,23 @@ export function usedPictureParts(doc: HarnessDocument, images: PartImages): stri
     if (pn && images[pn]) {
       used.add(pn)
       if (images[pn].face) used.add(faceImageKey(pn))
+      // Accessory photos print in the same block, so they are inlined too.
+      for (const a of accessoryPartNumbers(doc, b.id)) if (images[a]) used.add(a)
     }
   }
   return [...used]
 }
 
-/** The part numbers whose pictures the board can show: one per connector, terminal and splice, deduped, in document order. */
+/**
+ * The part numbers whose pictures the board can show: one per connector,
+ * terminal and splice, plus each connector's accessories (drawn in its block),
+ * deduped, in document order.
+ */
 export function bodyPartNumbers(doc: HarnessDocument): string[] {
   const out: string[] = []
   for (const b of [...doc.connectors, ...doc.freeTerminals, ...doc.splices]) {
-    const pn = primaryPartNumber(doc, b.id)
-    if (pn && !out.includes(pn)) out.push(pn)
+    for (const pn of [primaryPartNumber(doc, b.id), ...accessoryPartNumbers(doc, b.id)])
+      if (pn && !out.includes(pn)) out.push(pn)
   }
   return out
 }
