@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { EdgeLabelRenderer, getStraightPath, type EdgeProps } from '@xyflow/react'
 import type { Id } from '@shared/model/schema'
 import type { RescaleEnd, RescaleResult } from '@shared/model/rescale'
+import { needsEdge, WIRE_EDGE } from '@shared/model/colors'
 import { strokeForColor } from './toFlow'
 import { lengthLabel } from '@shared/model/formboard'
 import { useHarnessStore } from '../store'
@@ -42,7 +43,20 @@ export interface FormboardSegmentEdgeData extends Record<string, unknown> {
   segmentId: Id
   /** True when this segment is a member of the selected treatment. */
   highlighted?: boolean
+  /**
+   * Centre of the run's text box (flow mm) — where the length editor and the
+   * rescale arrows go; follows the text when the user has dragged it. Absent =
+   * the midpoint.
+   */
+  labelAt?: { x: number; y: number }
 }
+
+/**
+ * Window event a run's text node (`FormboardTextNode`) fires on a plain click:
+ * the edge with that segment id opens its length editor. The text itself is a
+ * draggable node, so the click cannot land on the edge's own label.
+ */
+export const EDIT_LENGTH_EVENT = 'harness:edit-segment-length'
 
 /**
  * Formboard segment edge: straight (`getStraightPath`), coloured by the
@@ -51,8 +65,9 @@ export interface FormboardSegmentEdgeData extends Record<string, unknown> {
  * - Bundle (2+ wires): grey `#999`, width 3.
  * - Single wire: `strokeForColor(colour)` width 1.5, plus a dashed overlay
  *   per stripe (mirrors `WireEdge` candy-stripe rendering but straight).
- * - Optional length label (no wire size) at the midpoint via `EdgeLabelRenderer`;
- *   see `SegmentLengthLabel` for its click-to-type and rescale arrows.
+ * - The run's text (length, or wire count on a bundle) is a draggable
+ *   `formboardText` node; this edge only hosts its click-to-type editor and the
+ *   rescale arrows (`SegmentLengthLabel`), at the text's box.
  *
  * Keeps the `react-flow__edge-path` class on the primary path so React Flow's
  * built-in selection / hover CSS still apply.
@@ -83,6 +98,9 @@ export function FormboardSegmentEdge(props: EdgeProps): React.JSX.Element {
           style={{ stroke: '#fb8c00', strokeWidth: strokeWidth + 6, fill: 'none', opacity: 0.4 }}
         />
       )}
+      {!isBundle && needsEdge(stroke) && (
+        <path d={path} style={{ stroke: WIRE_EDGE, strokeWidth: strokeWidth + 1.5, fill: 'none' }} />
+      )}
       {/* Primary path — keeps the React Flow class so selection halo applies */}
       <path
         className="react-flow__edge-path"
@@ -109,8 +127,8 @@ export function FormboardSegmentEdge(props: EdgeProps): React.JSX.Element {
       {/* Length label at the midpoint (click to type a length) */}
       <SegmentLengthLabel
         d={d}
-        labelX={labelX}
-        labelY={labelY}
+        labelX={d.labelAt?.x ?? labelX}
+        labelY={d.labelAt?.y ?? labelY}
         angleRad={Math.atan2(targetY - sourceY, targetX - sourceX)}
       />
     </>
@@ -164,6 +182,19 @@ function SegmentLengthLabel({
     const h = el.offsetHeight
     setBox((b) => (b.w === w && b.h === h ? b : { w, h }))
   }, [showArrows, labelText])
+
+  // The visible text is the run's `formboardText` node; a plain click on it asks
+  // this edge to open the editor here.
+  useEffect(() => {
+    const onEdit = (e: Event): void => {
+      if ((e as CustomEvent<string>).detail !== d.segmentId) return
+      done.current = false
+      setDraft(prefill)
+      setEditing(true)
+    }
+    window.addEventListener(EDIT_LENGTH_EVENT, onEdit)
+    return () => window.removeEventListener(EDIT_LENGTH_EVENT, onEdit)
+  }, [d.segmentId, prefill])
 
   if (!labelText && !editing) return null
 
@@ -245,7 +276,9 @@ function SegmentLengthLabel({
           background: 'rgba(255,255,255,0.85)',
           padding: '0 2px',
           borderRadius: 2,
-          pointerEvents: 'all',
+          // Idle, the label is only measured (for the arrows): the text node draws it.
+          visibility: editing ? 'visible' : 'hidden',
+          pointerEvents: editing ? 'all' : 'none',
           cursor: editing ? 'auto' : 'text',
           color: colour,
           whiteSpace: 'nowrap'

@@ -14,6 +14,8 @@ export interface PdfPart {
   html: string
   widthMm: number
   heightMm: number
+  /** Print this part's 297 mm roll page on A4 sheets at 1:1 (`tileOnA4`). */
+  tileA4?: boolean
 }
 
 /** Args for `doc:exportPdf`. Mirrors `ExportPdfArgs` in `preload/index.ts`. */
@@ -50,7 +52,8 @@ function isPdfPart(v: unknown): v is PdfPart {
     typeof p === 'object' &&
     typeof p.html === 'string' &&
     isPageDimension(p.widthMm) &&
-    isPageDimension(p.heightMm)
+    isPageDimension(p.heightMm) &&
+    (p.tileA4 === undefined || typeof p.tileA4 === 'boolean')
   )
 }
 

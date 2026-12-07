@@ -1,7 +1,7 @@
 import type { HarnessDocument, Vec2 } from '../model/schema'
-import type { FbLayout } from '../model/formboard'
-import { computeFormboard, lengthLabel, labelDisplayText, LABEL_FONT, MIN_FONT, BODY_DOT_R } from '../model/formboard'
-import { strokeForColor } from '../model/colors'
+import type { FbLayout, FbText, FbTreatment } from '../model/formboard'
+import { computeFormboard, nearestOnRect, MIN_FONT, BODY_DOT_R } from '../model/formboard'
+import { needsEdge, strokeForColor, WIRE_EDGE } from '../model/colors'
 
 /**
  * Render the harness to a standalone, print-ready SVG string.
@@ -50,26 +50,32 @@ export function renderDrawingGroup(layout: FbLayout, opts: DrawingRenderOpts = {
 
   const parts: string[] = []
 
+  // ── Treatments (sleeving + twist), under the runs: a sleeve is a band the
+  //    wire passes through, so the wire line stays on top ─────────────────────
+  const treatments = renderTreatments(layout.treatments, opts)
+  if (treatments) parts.push(treatments)
+
   // ── Segments (drawn under bodies) ──────────────────────────────────────────
   for (const seg of layout.segments) {
     const ax = fmt(seg.a.x)
     const ay = fmt(seg.a.y)
     const bx = fmt(seg.b.x)
     const by = fmt(seg.b.y)
-    const mx = fmt((seg.a.x + seg.b.x) / 2)
 
     if (seg.bundle) {
       // Grey bundle band — multiple wires share this segment
       parts.push(
         `<path class="segment segment--bundle" d="M ${ax} ${ay} L ${bx} ${by}" stroke="#999" stroke-width="${f(3)}" fill="none" stroke-linecap="round"/>`
       )
-      // Wire count label
-      parts.push(
-        `<text class="segment-label" x="${mx}" y="${fmt((seg.a.y + seg.b.y) / 2 - 1.5 * ts)}" font-size="${f(MIN_FONT)}" text-anchor="middle">${escapeXml(String(seg.wireIds.length))}</text>`
-      )
+      // Its wire count is one of `layout.texts`, drawn with the texts below.
     } else {
       // Single wire — coloured
       const stroke = seg.colour ? strokeForColor(seg.colour) : '#bbb'
+      // A white wire gets a thin dark outline so it shows on white paper.
+      if (needsEdge(stroke))
+        parts.push(
+          `<path class="segment-edge" d="M ${ax} ${ay} L ${bx} ${by}" stroke="${WIRE_EDGE}" stroke-width="${f(1.6)}" fill="none" stroke-linecap="round"/>`
+        )
       parts.push(
         `<path class="segment" d="M ${ax} ${ay} L ${bx} ${by}" stroke="${stroke}" stroke-width="${f(1)}" fill="none" stroke-linecap="round"/>`
       )
@@ -82,18 +88,7 @@ export function renderDrawingGroup(layout: FbLayout, opts: DrawingRenderOpts = {
           )
         }
       }
-      // Length label near midpoint (no wire size on the formboard)
-      {
-        const labelText = lengthLabel(seg.lengthMm)
-        if (labelText) {
-          // A broken typed length (not to scale along this limb) prints red — a
-          // literal, never a theme token (print path).
-          const fill = seg.broken ? ' fill="#d32f2f"' : ''
-          parts.push(
-            `<text class="segment-label" x="${mx}" y="${fmt((seg.a.y + seg.b.y) / 2 - 1 * ts)}" font-size="${f(MIN_FONT)}" text-anchor="middle"${fill}>${escapeXml(labelText)}</text>`
-          )
-        }
-      }
+      // Its length (red when broken) is one of `layout.texts`, drawn with the texts below.
     }
   }
 
@@ -101,9 +96,6 @@ export function renderDrawingGroup(layout: FbLayout, opts: DrawingRenderOpts = {
   for (const body of layout.bodies) {
     parts.push(
       `<circle class="body body-${body.kind}" cx="${fmt(body.pos.x)}" cy="${fmt(body.pos.y)}" r="${fmt(BODY_DOT_R)}" fill="#333"/>`
-    )
-    parts.push(
-      `<text class="body-label" x="${fmt(body.labelPos.x)}" y="${fmt(body.labelPos.y + LABEL_FONT * 0.35 * ts)}" font-size="${f(LABEL_FONT)}" font-weight="bold" text-anchor="start">${escapeXml(body.label)}</text>`
     )
   }
 
@@ -114,29 +106,6 @@ export function renderDrawingGroup(layout: FbLayout, opts: DrawingRenderOpts = {
     )
   }
 
-  // ── Treatments (sleeving + twist) ──────────────────────────────────────────
-  for (const t of layout.treatments) {
-    const d = pointsToD(t.points)
-    if (!d) continue
-    if (t.kind === 'sleeving') {
-      parts.push(
-        `<path class="treatment treatment--sleeving" d="${d}" stroke="#4a90d9" stroke-width="${f(4)}" fill="none" stroke-linecap="round" stroke-opacity="0.45"/>`
-      )
-    } else {
-      parts.push(
-        `<path class="treatment treatment--twist" d="${d}" stroke="#e8a020" stroke-width="${f(4)}" fill="none" stroke-linecap="round" stroke-opacity="0.45" stroke-dasharray="3 2"/>`
-      )
-      if (t.layLengthMm != null) {
-        const a = t.points[0]
-        const b = t.points[t.points.length - 1]
-        const mx = (a.x + b.x) / 2
-        const my = (a.y + b.y) / 2
-        parts.push(
-          `<text class="treatment-label" x="${fmt(mx)}" y="${fmt(my - 2 * ts)}" font-size="${f(MIN_FONT)}" text-anchor="middle" fill="#9a6500">lay ${fmt(t.layLengthMm)} mm</text>`
-        )
-      }
-    }
-  }
 
   // ── Labels ─────────────────────────────────────────────────────────────────
   for (const lbl of layout.labels) {
@@ -146,10 +115,12 @@ export function renderDrawingGroup(layout: FbLayout, opts: DrawingRenderOpts = {
       )
       parts.push(`<circle class="label-bead" cx="${fmt(lbl.leader.x)}" cy="${fmt(lbl.leader.y)}" r="${f(0.9)}" fill="#444"/>`)
     }
-    parts.push(
-      `<text class="label" x="${fmt(lbl.pos.x)}" y="${fmt(lbl.pos.y)}" font-size="${f(MIN_FONT)}" fill="#222">${escapeXml(labelDisplayText(lbl.kind, lbl.text))}</text>`
-    )
   }
+
+  // ── Texts: body designators, run lengths / wire counts, sleeve callouts, twist
+  //    lay lengths and label texts, each where `computeFormboard` put it (the
+  //    user's dragged offset applied), on top of everything else ───────────────
+  parts.push(renderTexts(layout.texts, opts))
 
   // ── Scale bar (100 mm manufacturing check) ─────────────────────────────────
   if (opts.scaleBar !== false) {
@@ -167,6 +138,77 @@ export function renderDrawingGroup(layout: FbLayout, opts: DrawingRenderOpts = {
   return parts.join('\n')
 }
 
+
+
+/**
+ * Sleeving and twist bands, in MODEL mm: a 4 mm band along the run — a sleeve's
+ * in its own colour with a thin dark edge, translucent blue when it has none.
+ * Their texts (sleeve callouts, twist lay length) are `layout.texts`, drawn by
+ * `renderTexts`. Shared by the PDF drawing (`renderDrawingGroup`) and the
+ * formboard canvas, so both draw the same SVG.
+ */
+export function renderTreatments(treatments: FbTreatment[], opts: DrawingRenderOpts = {}): string {
+  const ts = opts.textScale ?? 1
+  const f = (mm: number): string => fmt(Number(mm.toFixed(2)) * ts)
+  const parts: string[] = []
+  for (const t of treatments) {
+    const d = pointsToD(t.points)
+    if (!d) continue
+    if (t.kind === 'sleeving') {
+      // In the sleeve's own colour, with a thin dark edge so a white or yellow
+      // sleeve still shows on white paper; no colour = the default blue band.
+      if (t.color) {
+        parts.push(
+          `<path class="treatment treatment--sleeving-edge" d="${d}" stroke="#333" stroke-width="${f(4.6)}" fill="none" stroke-linecap="round" stroke-opacity="0.6"/>`,
+          `<path class="treatment treatment--sleeving" d="${d}" stroke="${strokeForColor(t.color)}" stroke-width="${f(4)}" fill="none" stroke-linecap="round" stroke-opacity="0.75"/>`
+        )
+      } else {
+        parts.push(
+          `<path class="treatment treatment--sleeving" d="${d}" stroke="#4a90d9" stroke-width="${f(4)}" fill="none" stroke-linecap="round" stroke-opacity="0.45"/>`
+        )
+      }
+    } else {
+      parts.push(
+        `<path class="treatment treatment--twist" d="${d}" stroke="#e8a020" stroke-width="${f(4)}" fill="none" stroke-linecap="round" stroke-opacity="0.45" stroke-dasharray="3 2"/>`
+      )
+    }
+  }
+  return parts.join('\n')
+}
+
+/** CSS class of each text kind (the classes these texts had before they became movable). */
+const TEXT_CLASS: Record<FbText['kind'], string> = {
+  body: 'body-label',
+  length: 'segment-label',
+  sleeve: 'treatment-label treatment-label--sleeving',
+  twist: 'treatment-label',
+  label: 'label'
+}
+
+/** One formboard text as an SVG `<text>` in MODEL mm, set in the `box` `computeFormboard` gave it. */
+export function renderText(t: FbText, opts: DrawingRenderOpts = {}): string {
+  const ts = opts.textScale ?? 1
+  const f = (mm: number): string => fmt(Number(mm.toFixed(2)) * ts)
+  const x = t.align === 'middle' ? t.box.x + t.box.w / 2 : t.box.x
+  return (
+    `<text class="${TEXT_CLASS[t.kind]}" x="${fmt(x)}" y="${fmt(t.box.y + t.baseline)}" font-size="${f(t.fontMm)}"` +
+    `${t.bold ? ' font-weight="bold"' : ''} text-anchor="${t.align}"${t.fill ? ` fill="${t.fill}"` : ''}>${escapeXml(t.text)}</text>`
+  )
+}
+
+/** A moved text's leader: a hairline from the nearest point of its box to the point it belongs to. */
+export function renderTextLeader(t: FbText, opts: DrawingRenderOpts = {}): string {
+  if (!t.leader) return ''
+  const ts = opts.textScale ?? 1
+  const s = nearestOnRect(t.box, t.leader)
+  return `<line class="text-leader" x1="${fmt(s.x)}" y1="${fmt(s.y)}" x2="${fmt(t.leader.x)}" y2="${fmt(t.leader.y)}" stroke="#555" stroke-width="${fmt(0.25 * ts)}" fill="none"/>`
+}
+
+/** Every formboard text, with the leaders drawn first so no leader crosses a text. */
+export function renderTexts(texts: FbText[], opts: DrawingRenderOpts = {}): string {
+  const leaders = texts.map((t) => renderTextLeader(t, opts)).filter(Boolean)
+  return [...leaders, ...texts.map((t) => renderText(t, opts))].join('\n')
+}
 export function documentToSvg(doc: HarnessDocument): string {
   const layout = computeFormboard(doc)
   const { bbox } = layout

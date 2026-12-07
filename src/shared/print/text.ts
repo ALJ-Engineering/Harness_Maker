@@ -75,6 +75,47 @@ export function wrapText(text: string, fontMm: number, maxWMm: number, maxLines:
   return lines
 }
 
+/** Characters a too-long word is preferably broken after (part numbers: `1-1418390-1`, `DT06-4S/E008`). */
+const BREAK_AFTER = /[-/_.,:;)]/
+
+/**
+ * Word-wraps `text` into as many lines as it takes for each to fit `maxWMm`
+ * at `fontMm` — nothing is ever clipped, since a production drawing must show
+ * every character. A word wider than a whole line is broken: after its last
+ * `-`, `/`, `_`, … that fits (if that keeps at least half the line), else
+ * after the last character that fits. Whitespace runs collapse to one space.
+ * Always returns at least one line (`''` for empty text).
+ */
+export function wrapAll(text: string, fontMm: number, maxWMm: number): string[] {
+  const fits = (s: string): boolean => estimateTextWidthMm(s, fontMm) <= maxWMm
+  const lines: string[] = []
+  let cur = ''
+  for (const w of text.split(/\s+/).filter(Boolean)) {
+    if (cur && fits(`${cur} ${w}`)) {
+      cur += ` ${w}`
+      continue
+    }
+    if (cur) lines.push(cur)
+    let chars = [...w]
+    while (!fits(chars.join(''))) {
+      let n = chars.length - 1
+      while (n > 1 && !fits(chars.slice(0, n).join(''))) n--
+      let cut = n
+      for (let i = n; i >= n / 2 && i > 0; i--) {
+        if (BREAK_AFTER.test(chars[i - 1])) {
+          cut = i
+          break
+        }
+      }
+      lines.push(chars.slice(0, cut).join(''))
+      chars = chars.slice(cut)
+    }
+    cur = chars.join('')
+  }
+  if (cur) lines.push(cur)
+  return lines.length ? lines : ['']
+}
+
 /** Renders a single-line SVG `<text>` element with escaped content. */
 export function svgText(
   x: number,

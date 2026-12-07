@@ -8,7 +8,13 @@ import {
   PICTURE_CAPTION_H,
   PICTURE_PAD,
   PICTURE_W,
-  PICTURE_MAX_H
+  PICTURE_MAX_H,
+  FACE_W_DEFAULT,
+  FACE_W_MIN,
+  FACE_W_MAX,
+  FACE_MAX_H,
+  faceCaption,
+  type FaceImage
 } from './picture'
 
 describe('picture block', () => {
@@ -191,5 +197,70 @@ describe('picture view (rotate + flip)', () => {
     const img = { href: 'x', pxW: 400, pxH: 400 }
     const svg = renderPictureBlock(pictureBlockSize(img, { flipV: true }), img, 'C1', { flipV: true })
     expect(svg).toContain('rotate(0) scale(1 -1)')
+  })
+})
+
+describe('picture block with a face view', () => {
+  const photo = { href: 'p', pxW: 400, pxH: 400 }
+  const face = (over: Partial<FaceImage> = {}): FaceImage => ({ href: 'f', pxW: 200, pxH: 100, side: 'wire', ...over })
+
+  it('widens the block by the face panel; the taller image sets the row', () => {
+    const s = pictureBlockSize({ ...photo, face: face({ widthMm: 50 }) })
+    expect(s.faceW).toBe(50)
+    expect(s.w).toBe(PICTURE_W + 50)
+    // photo 30 mm square; face (50 − 2) / 2 + 2 = 26 mm → the photo sets it
+    expect(s.imgH).toBe(PICTURE_W)
+    const tall = pictureBlockSize({ ...photo, face: face({ pxW: 100, pxH: 100, widthMm: 50 }) })
+    expect(tall.imgH).toBe(50)
+    expect(tall.h).toBe(50 + PICTURE_CAPTION_H)
+  })
+
+  it('defaults and clamps the face width, and caps its height', () => {
+    expect(pictureBlockSize({ ...photo, face: face() }).faceW).toBe(FACE_W_DEFAULT)
+    // the floor is the side caption's own width, never under FACE_W_MIN
+    const narrow = pictureBlockSize({ ...photo, face: face({ widthMm: 1 }) }).faceW
+    expect(narrow).toBeGreaterThanOrEqual(FACE_W_MIN)
+    expect(narrow).toBeLessThan(FACE_W_DEFAULT)
+    expect(pictureBlockSize({ ...photo, face: face({ widthMm: 1e6 }) }).faceW).toBe(FACE_W_MAX)
+    expect(pictureBlockSize({ ...photo, face: face({ widthMm: Number.NaN }) }).faceW).toBe(FACE_W_DEFAULT)
+    expect(pictureBlockSize({ ...photo, face: face({ pxW: 10, pxH: 1000 }) }).imgH).toBe(FACE_MAX_H)
+  })
+
+  it('no face view leaves the block exactly as before', () => {
+    const s = pictureBlockSize(photo)
+    expect(s.faceW).toBe(0)
+    expect(renderPictureBlock(s, photo, 'C1')).not.toContain('face-view')
+  })
+
+  it('never clips the side caption, however narrow the panel is asked to be', () => {
+    for (const side of ['wire', 'mating'] as const) {
+      const img = { ...photo, face: face({ side, widthMm: 1 }) }
+      const svg = renderPictureBlock(pictureBlockSize(img), img, 'C1')
+      expect(svg).toContain(`>${faceCaption(side)}</text>`)
+    }
+  })
+
+  it('prints the side under the face view', () => {
+    const img = { ...photo, face: face() }
+    expect(renderPictureBlock(pictureBlockSize(img), img, 'C1')).toContain(faceCaption('wire'))
+    const m = { ...photo, face: face({ side: 'mating' }) }
+    expect(renderPictureBlock(pictureBlockSize(m), m, 'C1')).toContain('MATING SIDE VIEW')
+  })
+
+  it('never rotates or mirrors the face view with the photo', () => {
+    const img = { ...photo, face: face() }
+    const view = { rotationDeg: 90, flipH: true }
+    const svg = renderPictureBlock(pictureBlockSize(img, view), img, 'C1', view)
+    const faceTag = svg.slice(svg.indexOf('<image class="face-view"'))
+    // the face <image> sits outside the photo's transform group
+    expect(svg.indexOf('<image class="face-view"')).toBeGreaterThan(svg.indexOf('</g>'))
+    expect(faceTag).toContain(`x="${PICTURE_W + PICTURE_PAD}"`)
+  })
+
+  it('keeps the photo and its caption in the left panel', () => {
+    const img = { ...photo, face: face({ widthMm: 50 }) }
+    const svg = renderPictureBlock(pictureBlockSize(img), img, 'C1')
+    expect(svg).toContain(`width="${PICTURE_W - 2 * PICTURE_PAD}"`)
+    expect(svg).toContain(`x="${PICTURE_W / 2}"`)
   })
 })

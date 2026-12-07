@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { htmlFileNameFor, validateExportPdfArgs, type ExportPdfArgs, type PdfPart } from './pdfArgs'
 import { mergePdfs } from './pdfMerge'
+import { tileOnA4 } from './pdfTile'
 
 export type { ExportPdfArgs, PdfPart }
 
@@ -65,11 +66,15 @@ export async function renderPartToPdf(
  * thing documented on `renderPartToPdf` — one window at a time, closed before
  * the next opens, is the arrangement that has been measured to work. A single
  * part is returned as-is; merging a lone PDF would only re-write it through
- * `pdf-lib` for no gain.
+ * `pdf-lib` for no gain. A part marked `tileA4` is cut onto A4 sheets before
+ * the merge.
  */
 export async function renderExportToPdf(args: ExportPdfArgs): Promise<Uint8Array> {
   const buffers: Uint8Array[] = []
-  for (const part of args.parts) buffers.push(await renderPartToPdf(part, args.defaultPath))
+  for (const part of args.parts) {
+    const pdf = await renderPartToPdf(part, args.defaultPath)
+    buffers.push(part.tileA4 ? await tileOnA4(pdf) : pdf)
+  }
   return args.parts.length === 1 ? buffers[0] : mergePdfs(buffers)
 }
 

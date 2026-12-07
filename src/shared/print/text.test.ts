@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { estimateTextWidthMm, fitText, escapeXml, svgText, wrapText } from './text'
+import { estimateTextWidthMm, fitText, escapeXml, svgText, wrapText, wrapAll } from './text'
 
 describe('estimateTextWidthMm', () => {
   it('scales linearly with font size and is ~0.55 em per average char', () => {
@@ -50,4 +50,25 @@ describe('svgText', () => {
     )
   })
   it('escapeXml handles & < > "', () => expect(escapeXml('&<>"')).toBe('&amp;&lt;&gt;&quot;'))
+})
+
+describe('wrapAll', () => {
+  const F = 2.5
+  const width = (s: string): number => estimateTextWidthMm(s, F)
+  it('keeps text that fits on one line', () => expect(wrapAll('TE Connectivity', F, 40)).toEqual(['TE Connectivity']))
+  it('wraps at spaces and never clips', () => {
+    const text = 'Molex 39-01-3045 Mini-Fit Jr. Receptacle Housing'
+    const lines = wrapAll(text, F, 25)
+    expect(lines.length).toBeGreaterThan(1)
+    expect(lines.join(' ')).toBe(text)
+    for (const l of lines) expect(width(l)).toBeLessThanOrEqual(25)
+  })
+  it('breaks a word wider than the line, preferably after a dash', () => {
+    const pn = '1-1418390-1-ABCDEFGH'
+    const lines = wrapAll(pn, F, 15)
+    expect(lines.join('')).toBe(pn)
+    expect(lines[0].endsWith('-')).toBe(true)
+    for (const l of lines) expect(width(l)).toBeLessThanOrEqual(15)
+  })
+  it('empty text is one empty line', () => expect(wrapAll('', F, 10)).toEqual(['']))
 })

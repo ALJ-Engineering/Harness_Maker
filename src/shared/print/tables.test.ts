@@ -37,6 +37,14 @@ describe('renderTable', () => {
     expect(svg).toContain('fill="#c62828"')
     expect(svg).toContain('W1 &lt;Red&gt;')
   })
+  it('wraps a cell too long for its column onto more lines instead of clipping it', () => {
+    const desc = 'Heat-shrink sleeving 3:1 adhesive-lined 12/4 mm black'
+    const { svg, h } = renderTable(0, 0, cols, [{ a: '1', b: desc }], TABLE_STYLE_PAGE)
+    expect(svg).not.toContain('…')
+    const texts = [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).slice(3)
+    expect(texts.join(' ')).toBe(desc)
+    expect(h).toBeGreaterThan(TABLE_STYLE_PAGE.headerH + TABLE_STYLE_PAGE.rowH)
+  })
   it('a title banner adds one headerH and a bold centred text', () => {
     const plain = renderTable(0, 0, cols, [], TABLE_STYLE_PAGE)
     const titled = renderTable(0, 0, cols, [], TABLE_STYLE_PAGE, { title: 'Bill of Materials' })

@@ -1,5 +1,5 @@
 import type { HarnessDocument, SheetConfig } from '@shared/model/schema'
-import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_ROLL_WIDTH_MM } from '@shared/model/schema'
+import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_ROLL_WIDTH_MM, isRollPaper } from '@shared/model/schema'
 import { computeCutList } from '@shared/export/bom'
 
 /**
@@ -23,11 +23,11 @@ export function docStats(doc: HarnessDocument): {
 
 /**
  * Short sheet name for the stats chip: `A3 L`, or for a plotter roll its
- * size as width × length (`Plotter 914×2600 L`) — the roll's length is the
- * only thing that tells two plotter sheets apart.
+ * size as width × length (`Plotter 914×2600 L`, `Plotter 297×1200 L`) — the
+ * roll's width and length are what tell two plotter sheets apart.
  */
 export function sheetLabel(sheet: SheetConfig): string {
   const o = sheet.orientation === 'portrait' ? 'P' : 'L'
-  if (sheet.paper !== 'Plotter') return `${sheet.paper} ${o}`
-  return `Plotter ${PLOTTER_ROLL_WIDTH_MM}×${sheet.lengthMm ?? PLOTTER_DEFAULT_LENGTH_MM} ${o}`
+  if (!isRollPaper(sheet.paper)) return `${sheet.paper} ${o}`
+  return `Plotter ${PLOTTER_ROLL_WIDTH_MM[sheet.paper]}×${sheet.lengthMm ?? PLOTTER_DEFAULT_LENGTH_MM} ${o}`
 }

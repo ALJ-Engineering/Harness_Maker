@@ -15,6 +15,13 @@ describe('validateExportPdfArgs', () => {
     expect(validateExportPdfArgs(withOpts)).toBe(withOpts)
   })
 
+  it('accepts a boolean tileA4 on a part, and nothing else there', () => {
+    expect(() => validateExportPdfArgs({ parts: [{ ...part, tileA4: true }, part] })).not.toThrow()
+    expect(() => validateExportPdfArgs({ parts: [{ ...part, tileA4: false }] })).not.toThrow()
+    expect(() => validateExportPdfArgs({ parts: [{ ...part, tileA4: 'yes' }] })).toThrow()
+    expect(() => validateExportPdfArgs({ parts: [{ ...part, tileA4: 1 }] })).toThrow()
+  })
+
   it('accepts 1–4 parts', () => {
     // One part per paper size: the drawing set is two, and the bound leaves
     // room for a couple more before it starts looking like a runaway payload.
@@ -74,12 +81,12 @@ describe('validateExportPdfArgs', () => {
     ).not.toThrow()
     expect(() =>
       validateExportPdfArgs({
-        parts: [{ ...part, widthMm: PLOTTER_MAX_LENGTH_MM, heightMm: PLOTTER_ROLL_WIDTH_MM }]
+        parts: [{ ...part, widthMm: PLOTTER_MAX_LENGTH_MM, heightMm: PLOTTER_ROLL_WIDTH_MM.Plotter }]
       })
     ).not.toThrow()
     expect(() =>
       validateExportPdfArgs({
-        parts: [{ ...part, widthMm: PLOTTER_ROLL_WIDTH_MM, heightMm: PLOTTER_MAX_LENGTH_MM }]
+        parts: [{ ...part, widthMm: PLOTTER_ROLL_WIDTH_MM.Plotter, heightMm: PLOTTER_MAX_LENGTH_MM }]
       })
     ).not.toThrow()
     expect(() => validateExportPdfArgs({ parts: [{ ...part, widthMm: PLOTTER_MAX_LENGTH_MM + 1 }] })).toThrow()

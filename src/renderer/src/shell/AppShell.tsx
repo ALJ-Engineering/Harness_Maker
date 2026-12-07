@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { runDrc } from '@shared/drc'
 import type { EntityRef, Finding } from '@shared/drc'
 import type { HarnessDocument } from '@shared/model/schema'
-import { primaryPartNumber } from '@shared/model/bodyParts'
+import { bodyPartNumbers as bodyPicturePartNumbers } from '@shared/print/exportSet'
 import { pictureInfoLine, warningsCentre } from '@shared/print/drawingSet'
 import { planBoard } from '@shared/print/board'
 import { sheetMm } from '@shared/print/sheet'
@@ -15,11 +15,14 @@ import { crossViewIds } from './crossView'
 import { useFileOps, baseName, buildExport } from '../fileOps'
 import { usePartImages } from '../usePartImages'
 import { usePartsLibrary } from '../usePartsLibrary'
+import type { LibraryFaceView } from '@shared/parts/librarySchema'
 import { PropertiesPanel, type Selection } from '../panel/PropertiesPanel'
 import { DrcPanel } from '../panel/DrcPanel'
 import { ExportDialog, type ExportSummary } from '../ExportDialog'
 import { LibraryDialog, type LibraryDlgState } from '../LibraryDialog'
 import { useTheme } from '../useTheme'
+import { runTool } from '../mcp/tools'
+import { listLibrary } from '../mcp/library'
 import { TopChrome } from './chrome/TopChrome'
 import { BottomBar } from './chrome/BottomBar'
 
@@ -117,7 +120,7 @@ export function AppShell(): React.JSX.Element {
   const setSplit = useHarnessStore((s) => s.setSplit)
   const refreshPartRefs = useHarnessStore((s) => s.refreshPartRefs)
 
-  const { open, save, saveAs, newDoc, exportPdf, exportBom } = useFileOps()
+  const { open, openRecent, save, saveAs, newDoc, exportPdf, exportBom } = useFileOps()
 
   // The UI theme. It reaches the CANVAS only by being threaded into the pane's
   // projection (see `HarnessPane`'s `flow` memo): React Flow repaints an edge on
@@ -177,20 +180,31 @@ export function AppShell(): React.JSX.Element {
   // a spare entry costs nothing (the planner only draws blocks for bodies the
   // layout placed). Reading the three lists also avoids a third
   // `computeFormboard` per document change.
-  const partNumbers = useMemo(() => {
-    const out: string[] = []
-    for (const b of [...doc.connectors, ...doc.freeTerminals, ...doc.splices]) {
-      const pn = primaryPartNumber(doc, b.id)
-      if (pn && !out.includes(pn)) out.push(pn)
-    }
-    return out
-  }, [doc])
-  const parts = usePartImages(partNumbers)
-
+  const partNumbers = useMemo(() => bodyPicturePartNumbers(doc), [doc])
   // The parts library, listed into memory once and kept in sync with the
   // shared folder; `drcCatalog` is undefined until a folder is chosen so a
   // fresh install isn't flooded with "unresolved part" warnings.
   const library = usePartsLibrary()
+  // Which side each used housing's face view shows (library records), so the
+  // picture blocks can draw the face view beside the photo.
+  const faceViews = useMemo(() => {
+    const out: Record<string, LibraryFaceView> = {}
+    for (const pn of partNumbers) {
+      const fv = library.byPn.get(pn)?.connector?.faceView
+      if (fv) out[pn] = fv
+    }
+    return out
+  }, [partNumbers, library.byPn])
+  // Real photo widths (records' `picture.widthMm`): those photos print to scale.
+  const photoWidths = useMemo(() => {
+    const out: Record<string, number> = {}
+    for (const pn of partNumbers) {
+      const w = library.byPn.get(pn)?.picture?.widthMm
+      if (w !== undefined && w > 0) out[pn] = w
+    }
+    return out
+  }, [partNumbers, library.byPn])
+  const parts = usePartImages(partNumbers, faceViews, photoWidths)
   const drcCatalog = library.catalog
 
   // The board plan's warnings for the fixed sheet. The canvas plans the same
@@ -237,6 +251,8 @@ export function AppShell(): React.JSX.Element {
   )
   const [showDrc, setShowDrc] = useState(false)
   const [exportDlg, setExportDlg] = useState(false)
+  // "Tile on A4" in the export dialog — remembered for the session, so it stays ticked between prints.
+  const [tileA4, setTileA4] = useState(false)
   const [libraryDlg, setLibraryDlg] = useState<LibraryDlgState>(null)
   // Built only while the dialog is open — building the drawing set is not free
   // on a large harness. Always the document's own sheet: there is no per-export
@@ -375,6 +391,9 @@ export function AppShell(): React.JSX.Element {
     })
   }, [open, save, saveAs, newDoc, undo, redo, exportBom, library.catalog, refreshPartRefs])
 
+  // File ▸ Open Recent ▸ <file>.
+  useEffect(() => window.api.onOpenRecent((path) => void openRecent(path)), [openRecent])
+
   // Keep the window title in sync with file name + dirty state.
   useEffect(() => {
     document.title = `${dirty ? '• ' : ''}${baseName(filePath)} — Harness Editor`
@@ -425,6 +444,30 @@ export function AppShell(): React.JSX.Element {
       setTreatmentSel(null)
     },
     [jumpTarget]
+  )
+
+  // The MCP server's document tools (`mcp/tools.ts`): main forwards an agent's
+  // call here. Registered once; what it needs from the shell changes with the
+  // panes, so it reads that through a ref. The library is listed fresh per call:
+  // a part an agent has just added with `library_put` must resolve without
+  // waiting for `usePartsLibrary`'s re-list.
+  const mcpRef = useRef({ addDropPos, jumpTarget, handleDrcSelect })
+  mcpRef.current = { addDropPos, jumpTarget, handleDrcSelect }
+  useEffect(
+    () =>
+      window.api.onMcpCall((name, args) =>
+        runTool(name, args, {
+          library: listLibrary,
+          placeAt: () => mcpRef.current.addDropPos(),
+          select: (ref) => {
+            if (!mcpRef.current.jumpTarget(ref)) return false
+            mcpRef.current.handleDrcSelect(ref)
+            return true
+          },
+          save: (path, text) => window.api.saveDocument(path, text)
+        })
+      ),
+    []
   )
 
   return (
@@ -512,10 +555,12 @@ export function AppShell(): React.JSX.Element {
         <ExportDialog
           sheet={doc.drawing.sheet}
           summary={exportSummary}
+          tileA4={tileA4}
+          onTileA4Change={setTileA4}
           onClose={() => setExportDlg(false)}
           onExport={() => {
             setExportDlg(false)
-            void exportPdf(parts.images)
+            void exportPdf(parts.images, { tileA4 })
           }}
         />
       )}

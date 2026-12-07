@@ -72,6 +72,7 @@ beforeEach(async () => {
       full(newLibraryPart('splice', 'SPL-1')),
       full(newLibraryPart('terminal', 'RING-1')),
       full(newLibraryPart('plug', 'PLUG-1')),
+      full(newLibraryPart('accessory', 'CAP-1')),
       wire,
       wire075,
       wireGn,
@@ -82,7 +83,7 @@ beforeEach(async () => {
       full(newLibraryPart('seal', 'SEAL-1')),
       sealed
     ],
-    ['HSG-4', 'PIN-1', 'SPL-1', 'RING-1', 'PLUG-1', 'W-05', 'W-075', 'W-GN', 'W-GNYE', 'CAB-2', 'SEAL-1', 'CAB-NDC', 'HSG-S']
+    ['HSG-4', 'PIN-1', 'SPL-1', 'RING-1', 'PLUG-1', 'CAP-1', 'W-05', 'W-075', 'W-GN', 'W-GNYE', 'CAB-2', 'SEAL-1', 'CAB-NDC', 'HSG-S']
   )
   file = join(tmp, 'a.harness.json')
 })
@@ -195,6 +196,25 @@ describe('applyOps — happy path', () => {
     expect(cav('X2', '4')).toMatchObject({ status: 'plugged', plug: { partNumber: 'PLUG-1' } })
     expect(doc.wires).toHaveLength(1)
     expect(doc.wires[0].color).toEqual({ base: 'RD' })
+  })
+
+  it('accessory sets how many of a part a connector carries; count 0 removes it', async () => {
+    expect((await create([...twoConnectors, { op: 'accessory', at: 'X2', partNumber: 'CAP-1' }])).ok).toBe(true)
+    const acc = async (d: string) => (await docOnDisk()).connectors.find((c) => c.designator === d)!.accessories
+    expect(await acc('X2')).toEqual([expect.objectContaining({ partNumber: 'CAP-1' })])
+    expect(await acc('X1')).toBeUndefined()
+    expect((await edit([{ op: 'accessory', at: 'X2', partNumber: 'CAP-1', count: 2 }])).ok).toBe(true)
+    expect((await acc('X2'))?.map((a) => a.partNumber)).toEqual(['CAP-1', 'CAP-1'])
+    expect((await edit([{ op: 'accessory', at: 'X2', partNumber: 'CAP-1', count: 0 }])).ok).toBe(true)
+    expect(await acc('X2')).toBeUndefined()
+  })
+
+  it('accessory refuses a part of another kind, an unknown connector, and removing what is not there', async () => {
+    expect((await create(twoConnectors)).ok).toBe(true)
+    expect(errorsOf(await edit([{ op: 'accessory', at: 'X1', partNumber: 'PLUG-1' }]))[0]).toMatch(/is a plug, expected accessory/)
+    expect(errorsOf(await edit([{ op: 'accessory', at: 'X9', partNumber: 'CAP-1' }]))[0]).toMatch(/no connector 'X9' \(have: X1, X2\)/)
+    expect(errorsOf(await edit([{ op: 'accessory', at: 'X1', partNumber: 'CAP-1', count: 0 }]))[0]).toMatch(/X1 has no accessory CAP-1/)
+    expect(parseOps([{ op: 'accessory', at: 'X1', partNumber: 'CAP-1', count: 1.5 }])).toMatchObject({ error: expect.stringMatching(/'count' must be a whole number/) })
   })
 
   it('remove X1 cascades its wires', async () => {
@@ -684,5 +704,97 @@ describe('fix round 1 — minor', () => {
     const after = await loadHarness(file)
     expect(after.repairs).toEqual([])
     expect([after.doc.cables, after.doc.twists, after.doc.labels, after.doc.sleeving]).toEqual([[], [], [], []])
+  })
+})
+
+describe('twist / untwist', () => {
+  const pair = [
+    { from: 'X1:3', to: 'X2:3' },
+    { from: 'X1:4', to: 'X2:4' }
+  ]
+  const twistedPair = async () =>
+    create([...twoConnectors, gn('X1:3', 'X2:3'), gn('X1:4', 'X2:4'), { op: 'twist', wires: pair, layLengthMm: 20 }])
+
+  it('twists two plain wires over their shared routed run, with lay length; check shows TWISTED WITH', async () => {
+    const r = await twistedPair()
+    expect(r.ok).toBe(true)
+    const doc = await docOnDisk()
+    expect(doc.twists).toHaveLength(1)
+    const tw = doc.twists[0]
+    expect([...tw.wireIds].sort()).toEqual(doc.wires.map((w) => w.id).sort())
+    const shared = doc.wireRoutes[0].path.filter((s) => doc.wireRoutes[1].path.includes(s))
+    expect(shared.length).toBeGreaterThan(0)
+    expect(tw.span.segmentIds).toEqual(shared)
+    expect(tw.layLengthMm).toBe(20)
+    expect(wiringTable(doc).rows.map((x) => x.twistedWith).filter(Boolean)).toHaveLength(2)
+    expect((await loadHarness(file)).repairs).toEqual([])
+  })
+
+  it('start/end fractions land on the span', async () => {
+    expect(
+      (
+        await create([
+          ...twoConnectors,
+          gn('X1:3', 'X2:3'),
+          gn('X1:4', 'X2:4'),
+          { op: 'twist', wires: pair, startFraction: 0.04, endFraction: 0.96 }
+        ])
+      ).ok
+    ).toBe(true)
+    expect((await docOnDisk()).twists[0].span).toMatchObject({ startFraction: 0.04, endFraction: 0.96 })
+  })
+
+  it('refuses a wire already twisted, a wire named twice, a missing wire and a cable core', async () => {
+    expect((await twistedPair()).ok).toBe(true)
+    expect(errorsOf(await edit([{ op: 'twist', wires: pair }]))).toEqual([
+      'op #1 (twist): the wire X1:3 → X2:3 is already in a twist; untwist it first',
+      'op #1 (twist): the wire X1:4 → X2:4 is already in a twist; untwist it first'
+    ])
+    expect(errorsOf(await edit([{ op: 'twist', wires: [pair[0], { from: 'X2:3', to: 'X1:3' }] }]))).toEqual([
+      'op #1 (twist): the wire X2:3 → X1:3 is named twice'
+    ])
+    expect(errorsOf(await edit([{ op: 'twist', wires: [pair[0], { from: 'X1:1', to: 'X2:1' }] }]))).toEqual([
+      'op #1 (twist): no wire between X1:1 and X2:1'
+    ])
+    expect(
+      (
+        await edit([
+          { op: 'cable', partNumber: 'CAB-2', name: 'CAN-1', cores: [{ core: 'CAN_H', from: 'X1:1', to: 'X2:1' }, { core: 'CAN_L', from: 'X1:2', to: 'X2:2' }] }
+        ])
+      ).ok
+    ).toBe(true)
+    expect(errorsOf(await edit([{ op: 'twist', wires: [{ from: 'X1:1', to: 'X2:1' }, { from: 'X1:2', to: 'X2:2' }] }]))[0]).toContain(
+      "is core CAN_H of cable CAN-1; a cable's cores are twisted by its record"
+    )
+  })
+
+  it('refuses fractions out of order on a one-segment span', async () => {
+    const ops: Op[] = [...twoConnectors, gn('X1:3', 'X2:3'), gn('X1:4', 'X2:4')]
+    const r = await create([...ops, { op: 'twist', wires: pair, startFraction: 0.8, endFraction: 0.2 }])
+    expect(errorsOf(r)).toEqual(['op #5 (twist): startFraction 0.8 must be before endFraction 0.2 on a one-segment span'])
+  })
+
+  it('untwist removes the twist holding the named wires; one that is not there is refused', async () => {
+    expect((await twistedPair()).ok).toBe(true)
+    expect((await edit([{ op: 'untwist', wires: [pair[1]] }])).ok).toBe(true)
+    expect((await docOnDisk()).twists).toEqual([])
+    expect(errorsOf(await edit([{ op: 'untwist', wires: pair }]))).toEqual(['op #1 (untwist): no twist holds X1:3 → X2:3, X1:4 → X2:4'])
+  })
+
+  it('unwiring a member drops a two-wire twist', async () => {
+    expect((await twistedPair()).ok).toBe(true)
+    expect((await edit([{ op: 'unwire', from: 'X1:3', to: 'X2:3' }])).ok).toBe(true)
+    expect((await docOnDisk()).twists).toEqual([])
+  })
+
+  it('parseOps checks the twist shape', () => {
+    expect(parseOps([{ op: 'twist', wires: [{ from: 'X1:1', to: 'X2:1' }] }])).toEqual({
+      error: "op #1 (twist): 'wires' must be an array of at least 2 { from, to }"
+    })
+    expect(parseOps([{ op: 'twist', wires: pair, layLengthMm: 0 }])).toEqual({ error: "op #1 (twist): 'layLengthMm' must be a number > 0" })
+    expect(parseOps([{ op: 'twist', wires: pair, endFraction: 1.5 }])).toEqual({
+      error: "op #1 (twist): 'endFraction' must be a number from 0 to 1"
+    })
+    expect(parseOps([{ op: 'untwist', wires: [{ from: 'X1:1' }] }])).toEqual({ error: "op #1 (untwist): 'wires' [0] missing 'to'" })
   })
 })

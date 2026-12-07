@@ -17,3 +17,18 @@ export function sanitisePartNumber(pn: string): string {
 export function imageHref(pn: string): string {
   return `${PARTS_IMAGE_SCHEME}://img/${encodeURIComponent(pn)}`
 }
+
+/**
+ * Suffix of a connector's FACE VIEW in the same images folder:
+ * `<stem>.face.<png|jpg|jpeg>`, beside the photo `<stem>.<ext>`. Riding on the
+ * photo's naming means the listing, the `parts-image://` protocol, the import
+ * and the export's data URIs all serve it unchanged — it is just another key.
+ * The side it shows lives in the part RECORD (`connector.faceView.side`), not in
+ * the file name.
+ */
+export const FACE_SUFFIX = '.face'
+
+/** The image key (a pseudo part number) of `pn`'s face view. */
+export function faceImageKey(pn: string): string {
+  return pn + FACE_SUFFIX
+}

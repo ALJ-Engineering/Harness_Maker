@@ -24,22 +24,38 @@ describe('withPaper', () => {
     expect(out).toEqual({ paper: 'A0', orientation: 'landscape' })
     expect('lengthMm' in out).toBe(false)
   })
+
+  it('switching between rolls keeps the length, raised to the new roll’s minimum', () => {
+    expect(withPaper({ paper: 'Plotter', orientation: 'landscape', lengthMm: 2600 }, 'Plotter297')).toEqual({
+      paper: 'Plotter297',
+      orientation: 'landscape',
+      lengthMm: 2600
+    })
+    expect(withPaper({ paper: 'Plotter297', orientation: 'landscape', lengthMm: 600 }, 'Plotter').lengthMm).toBe(914)
+  })
 })
 
 describe('plotterLengthMm', () => {
-  it('rounds to whole mm and clamps to 914–5000', () => {
-    expect(plotterLengthMm(2600)).toBe(2600)
-    expect(plotterLengthMm(2600.4)).toBe(2600)
-    expect(plotterLengthMm(914)).toBe(914)
-    expect(plotterLengthMm(26)).toBe(914)
-    expect(plotterLengthMm(0.2)).toBe(914)
-    expect(plotterLengthMm(-50)).toBe(914)
-    expect(plotterLengthMm(9000)).toBe(5000)
+  it('rounds to whole mm and clamps to 914–5000 on the 914 mm roll', () => {
+    expect(plotterLengthMm(2600, 'Plotter')).toBe(2600)
+    expect(plotterLengthMm(2600.4, 'Plotter')).toBe(2600)
+    expect(plotterLengthMm(914, 'Plotter')).toBe(914)
+    expect(plotterLengthMm(26, 'Plotter')).toBe(914)
+    expect(plotterLengthMm(0.2, 'Plotter')).toBe(914)
+    expect(plotterLengthMm(-50, 'Plotter')).toBe(914)
+    expect(plotterLengthMm(9000, 'Plotter')).toBe(5000)
   })
 
-  it('rejects a non-number', () => {
-    expect(plotterLengthMm(undefined)).toBeUndefined()
-    expect(plotterLengthMm(Number.NaN)).toBeUndefined()
+  it('clamps to 297–5000 on the 297 mm roll', () => {
+    expect(plotterLengthMm(600, 'Plotter297')).toBe(600)
+    expect(plotterLengthMm(26, 'Plotter297')).toBe(297)
+    expect(plotterLengthMm(9000, 'Plotter297')).toBe(5000)
+  })
+
+  it('rejects a non-number, or a paper that is not a roll', () => {
+    expect(plotterLengthMm(undefined, 'Plotter')).toBeUndefined()
+    expect(plotterLengthMm(Number.NaN, 'Plotter')).toBeUndefined()
+    expect(plotterLengthMm(600, 'A3')).toBeUndefined()
   })
 })
 
@@ -47,6 +63,9 @@ describe('sheetDescription', () => {
   it('names the paper, its size in mm and the orientation', () => {
     expect(sheetDescription({ paper: 'Plotter', orientation: 'landscape', lengthMm: 2600 })).toBe(
       'Plotter 914 × 2600 mm, landscape'
+    )
+    expect(sheetDescription({ paper: 'Plotter297', orientation: 'landscape', lengthMm: 1200 })).toBe(
+      'Plotter 297 × 1200 mm, landscape'
     )
     expect(sheetDescription({ paper: 'Plotter', orientation: 'portrait', lengthMm: 914 })).toBe(
       'Plotter 914 × 914 mm, portrait'

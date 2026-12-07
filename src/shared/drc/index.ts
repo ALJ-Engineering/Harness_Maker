@@ -586,6 +586,7 @@ function ruleStaleOrUnresolvedPartRef(doc: HarnessDocument, catalog: PartCatalog
       checkRef(cav.seal, `${conn.designator}.${cav.position} seal`)
       checkRef(cav.plug, `${conn.designator}.${cav.position} plug`)
     }
+    for (const a of conn.accessories ?? []) checkRef(a, `connector ${conn.designator} accessory`)
   }
 
   for (const ft of doc.freeTerminals) {

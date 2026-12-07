@@ -1,9 +1,9 @@
 import { copyFile, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'fs/promises'
 import { basename, extname, join, resolve, sep } from 'path'
 import { LIBRARY_SUBDIRS } from './settings'
-import { readHeader } from './partsImages'
+import { importImage, readHeader, resolveForPart } from './partsImages'
 import { renameWithRetry } from './renameRetry'
-import { sanitisePartNumber } from '../shared/parts/images'
+import { FACE_SUFFIX, sanitisePartNumber } from '../shared/parts/images'
 import { parseLibraryPart, serializeLibraryPart, type LibraryPart } from '../shared/parts/librarySchema'
 
 /**
@@ -122,10 +122,12 @@ export async function deletePart(dir: string, partNumber: string, withFiles: boo
   await rm(p)
   if (withFiles) {
     await removeDatasheet(dir, partNumber)
-    for (const ext of ['.png', '.jpg', '.jpeg']) {
-      const img = await insideDir(dir, LIBRARY_SUBDIRS.images, `${stem}${ext}`)
-      if (img) await rm(img)
-    }
+    // The photo and the face view (`<stem>.face.<ext>`) both go with the part.
+    for (const base of [stem, stem + FACE_SUFFIX])
+      for (const ext of ['.png', '.jpg', '.jpeg']) {
+        const img = await insideDir(dir, LIBRARY_SUBDIRS.images, `${base}${ext}`)
+        if (img) await rm(img)
+      }
   }
   return true
 }
@@ -166,6 +168,23 @@ export async function importDatasheet(
 
 export async function removeDatasheet(dir: string, partNumber: string): Promise<boolean> {
   const p = await datasheetPath(dir, partNumber)
+  if (!p) return false
+  await rm(p)
+  return true
+}
+
+/** This part's picture (`images/<stem>.png|.jpg|.jpeg`), or null when it has none. */
+export async function picturePath(dir: string, partNumber: string): Promise<string | null> {
+  return resolveForPart(join(dir, LIBRARY_SUBDIRS.images), partNumber)
+}
+
+/** Copy `srcPath` in as this part's picture, replacing any it had. `importImage` checks it: a PNG or JPEG, at most 5 MB. */
+export async function importPicture(dir: string, partNumber: string, srcPath: string): Promise<void> {
+  await importImage(await writableSubdir(dir, LIBRARY_SUBDIRS.images), partNumber, srcPath)
+}
+
+export async function removePicture(dir: string, partNumber: string): Promise<boolean> {
+  const p = await picturePath(dir, partNumber)
   if (!p) return false
   await rm(p)
   return true

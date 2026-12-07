@@ -18,7 +18,7 @@
 import { MIN_FONT } from '../model/anchors'
 import type { PictureView } from '../model/schema'
 import { IDENTITY_VIEW, isIdentityView, normaliseView } from '../model/pictureView'
-import { escapeXml, fitText, fmt, svgText } from './text'
+import { escapeXml, estimateTextWidthMm, fitText, fmt, svgText } from './text'
 
 /**
  * The view helpers are DEFINED in `../model/pictureView` — the loader and the
@@ -41,11 +41,107 @@ export const PICTURE_PAD = 1
 /** Height of the caption row under the image (mm). */
 export const PICTURE_CAPTION_H = MIN_FONT * 1.6
 
+/**
+ * Which side of the housing a face view shows. The two are MIRROR IMAGES of
+ * each other, so a face view without its side is worse than none: it is how a
+ * harness gets wired backwards with pin 1 "clearly marked". The wire side is
+ * what an assembler sees while pushing contacts in.
+ */
+export type FaceSide = 'wire' | 'mating'
+
+/** Printed width (mm) of a face view whose library record names none. */
+export const FACE_W_DEFAULT = 40
+/** Bounds on a face view's printed width (mm) — a hand-edited record cannot make it vanish or eat the sheet. */
+export const FACE_W_MIN = 15
+export const FACE_W_MAX = 120
+/** Cap on a face view's image height (mm); a taller crop is letterboxed. */
+export const FACE_MAX_H = 80
+
+/**
+ * A connector's face view: the housing seen end-on with every cavity numbered,
+ * pin 1 marked and the latch/key showing which way up it is. Drawn beside the
+ * part photo in the same picture block, NEVER rotated or mirrored with it — a
+ * mirrored face view is a lie about which hole is which.
+ */
+export interface FaceImage {
+  href: string
+  pxW: number
+  pxH: number
+  side: FaceSide
+  /** Printed width (mm), clamped to [FACE_W_MIN, FACE_W_MAX]; absent = FACE_W_DEFAULT. */
+  widthMm?: number
+}
+
+/**
+ * A connector accessory's photo (hood / backshell, cover, boot), drawn in its
+ * own panel to the right of the face view, captioned with its part number.
+ */
+export interface ExtraImage {
+  href: string
+  pxW: number
+  pxH: number
+  caption: string
+}
+
+/** Width (mm) of one accessory panel: the same as the photo's own panel. */
+export const EXTRA_W = 30
+
+/** Bounds on a true-scale photo's width (mm): a hand-edited record cannot make it vanish or eat the sheet. */
+export const PHOTO_W_MIN = 2
+export const PHOTO_W_MAX = 120
+
 /** One part photo, ready to reference from SVG. `pxW`/`pxH` give the aspect only. */
 export interface PartImage {
   href: string
   pxW: number
   pxH: number
+  /**
+   * The photo's real width at 1:1 (mm, the library record's `picture.widthMm`).
+   * Set, the photo prints TO SCALE, centred in a panel at least `PICTURE_W`
+   * wide; absent, it is fitted to the fixed `PICTURE_W` block as before.
+   */
+  widthMm?: number
+  /** The housing's face view, drawn to the right of the photo (connectors only). */
+  face?: FaceImage
+  /** The connector's accessories with a photo, each in a panel right of the face view. */
+  extras?: ExtraImage[]
+}
+
+/** The caption printed under a face view. */
+export function faceCaption(side: FaceSide): string {
+  return side === 'wire' ? 'WIRE SIDE VIEW' : 'MATING SIDE VIEW'
+}
+
+/** Bold glyphs run wider than `estimateTextWidthMm`'s regular-weight table. */
+const BOLD_FACTOR = 1.15
+
+/**
+ * Printed width (mm) of the face-view panel, clamped — and never narrower than
+ * its side caption: the side is the one thing on the panel that must not be
+ * clipped to an ellipsis.
+ */
+export function faceWidth(face: FaceImage): number {
+  const w = face.widthMm
+  const asked = typeof w === 'number' && Number.isFinite(w) ? Math.min(FACE_W_MAX, Math.max(FACE_W_MIN, w)) : FACE_W_DEFAULT
+  const label = estimateTextWidthMm(faceCaption(face.side), MIN_FONT) * BOLD_FACTOR + 2 * PICTURE_PAD
+  return Math.max(asked, Math.ceil(label))
+}
+
+/** Image height (mm) of the face-view panel — its own aspect at its own width, floored and capped. */
+function faceImgH(face: FaceImage): number {
+  const w = faceWidth(face)
+  const pxW = face.pxW > 0 ? face.pxW : 1
+  const pxH = face.pxH > 0 ? face.pxH : 0
+  const h = (w - 2 * PICTURE_PAD) * (pxH / pxW) + 2 * PICTURE_PAD
+  return Math.min(FACE_MAX_H, Math.max(PICTURE_MIN_IMG_H, h))
+}
+
+/** Image height (mm) of an accessory panel: its aspect at EXTRA_W, floored and capped like the photo. */
+function extraImgH(e: ExtraImage): number {
+  const pxW = e.pxW > 0 ? e.pxW : 1
+  const pxH = e.pxH > 0 ? e.pxH : 0
+  const h = (EXTRA_W - 2 * PICTURE_PAD) * (pxH / pxW) + 2 * PICTURE_PAD
+  return Math.min(PICTURE_MAX_H, Math.max(PICTURE_MIN_IMG_H, h))
 }
 
 /** Part photos by part number — the picture planner's whole input. */
@@ -112,7 +208,17 @@ function absTrig(deg: number): { cos: number; sin: number } {
 export function pictureBlockSize(
   image: PartImage,
   view: PictureView = IDENTITY_VIEW
-): { w: number; h: number; imgH: number; iw: number; ih: number } {
+): PictureBlockSize {
+  const base = photoAndFaceSize(image, view)
+  const extras = image.extras ?? []
+  if (extras.length === 0) return base
+  // Accessory panels widen the block on the right and share its image row.
+  const extrasW = extras.length * EXTRA_W
+  const imgH = Math.max(base.imgH, ...extras.map(extraImgH))
+  return { ...base, w: base.w + extrasW, imgH, h: imgH + PICTURE_CAPTION_H, extrasW }
+}
+
+function photoAndFaceSize(image: PartImage, view: PictureView): PictureBlockSize {
   const ih0 = unitHeight(image)
   // Canonised here as well as at every boundary: a stray NaN angle from a
   // hand-edited file would otherwise become NaN block dimensions.
@@ -120,10 +226,50 @@ export function pictureBlockSize(
   // Bounding box of the unit photo (width 1, height ih0) turned by θ.
   const bw = cos + ih0 * sin
   const bh = sin + ih0 * cos
+  const faceW = image.face ? faceWidth(image.face) : 0
+  const trueW = trueScaleWidth(image)
+  if (trueW !== undefined) {
+    // To scale: the photo is exactly `trueW` wide whatever the view, and the
+    // panel grows around it (never below PICTURE_W, so the caption keeps its
+    // room and a column of blocks still lines up). No height cap: capping
+    // would shrink the photo, which is the one thing a scale drawing must not do.
+    const photoW = Math.max(PICTURE_W, trueW * bw + 2 * PICTURE_PAD)
+    const photoH = Math.max(PICTURE_MIN_IMG_H, trueW * bh + 2 * PICTURE_PAD)
+    const imgH = image.face ? Math.max(photoH, faceImgH(image.face)) : photoH
+    return { w: photoW + faceW, imgH, h: imgH + PICTURE_CAPTION_H, iw: trueW, ih: trueW * ih0, faceW, trueScale: true }
+  }
   let s = PICTURE_W / bw
   if (s * bh > PICTURE_MAX_H) s = PICTURE_MAX_H / bh
-  const imgH = Math.max(PICTURE_MIN_IMG_H, s * bh)
-  return { w: PICTURE_W, imgH, h: imgH + PICTURE_CAPTION_H, iw: s, ih: s * ih0 }
+  const photoH = Math.max(PICTURE_MIN_IMG_H, s * bh)
+  // A face view widens the block by its own panel, and the taller of the two
+  // images sets the shared image row; the photo is centred in the extra height.
+  const imgH = image.face ? Math.max(photoH, faceImgH(image.face)) : photoH
+  return { w: PICTURE_W + faceW, imgH, h: imgH + PICTURE_CAPTION_H, iw: s, ih: s * ih0, faceW }
+}
+
+/** The photo's true width (mm), clamped, or undefined to fit it to the fixed block. */
+function trueScaleWidth(image: PartImage): number | undefined {
+  const w = image.widthMm
+  if (typeof w !== 'number' || !Number.isFinite(w) || w <= 0) return undefined
+  return Math.min(PHOTO_W_MAX, Math.max(PHOTO_W_MIN, w))
+}
+
+/**
+ * A picture block's drawn size. `w` is the whole block (photo panel plus the
+ * face-view panel, `faceW`, 0 without one); `iw`/`ih` are the PHOTO's own drawn
+ * size before rotation.
+ */
+export interface PictureBlockSize {
+  w: number
+  h: number
+  imgH: number
+  iw: number
+  ih: number
+  faceW: number
+  /** Total width (mm) of the accessory panels at the right end; absent = none. */
+  extrasW?: number
+  /** The photo is drawn at exactly `iw` by `ih` (1:1), never fitted to its panel. */
+  trueScale?: boolean
 }
 
 /**
@@ -138,33 +284,84 @@ export function pictureBlockSize(
  * it in ONE transform group centred on the image area.
  */
 export function renderPictureBlock(
-  size: { w: number; h: number; imgH: number; iw: number; ih: number },
+  size: PictureBlockSize,
   image: PartImage,
   caption: string,
   view: PictureView = IDENTITY_VIEW
 ): string {
   const { w, h, imgH, iw, ih } = size
-  const inner = w - 2 * PICTURE_PAD
+  const faceW = size.faceW
+  const extrasW = size.extrasW ?? 0
+  // The photo keeps its own panel on the left; then the face view, when there
+  // is one, then one panel per accessory.
+  const photoW = w - faceW - extrasW
+  const inner = photoW - 2 * PICTURE_PAD
   const v = normaliseView(view)
   const href = escapeXml(image.href)
-  const photo = isIdentityView(v)
-    ? `<image href="${href}" x="${fmt(PICTURE_PAD)}" y="${fmt(PICTURE_PAD)}" ` +
-      `width="${fmt(inner)}" height="${fmt(imgH - 2 * PICTURE_PAD)}" preserveAspectRatio="xMidYMid meet"/>`
-    : rotatedPhoto(href, w, imgH, iw, ih, v)
+  const photo = !isIdentityView(v)
+    ? rotatedPhoto(href, photoW, imgH, iw, ih, v, size.trueScale === true)
+    : size.trueScale
+      ? // To scale: its own size, centred — fitting it to the panel would undo the scale.
+        `<image href="${href}" x="${fmt((photoW - iw) / 2)}" y="${fmt((imgH - ih) / 2)}" ` +
+        `width="${fmt(iw)}" height="${fmt(ih)}" preserveAspectRatio="xMidYMid meet"/>`
+      : `<image href="${href}" x="${fmt(PICTURE_PAD)}" y="${fmt(PICTURE_PAD)}" ` +
+        `width="${fmt(inner)}" height="${fmt(imgH - 2 * PICTURE_PAD)}" preserveAspectRatio="xMidYMid meet"/>`
   return (
     `<g class="picture-block">` +
     `<rect x="0" y="0" width="${fmt(w)}" height="${fmt(h)}" fill="#fff" stroke="#444" stroke-width="0.3"/>` +
     photo +
-    svgText(w / 2, imgH + PICTURE_CAPTION_H * 0.7, fitText(caption, MIN_FONT, inner), {
+    svgText(photoW / 2, imgH + PICTURE_CAPTION_H * 0.7, fitText(caption, MIN_FONT, inner), {
       size: MIN_FONT,
       anchor: 'middle'
     }) +
+    (image.face && faceW > 0 ? facePanel(image.face, photoW, faceW, imgH, h) : '') +
+    (extrasW > 0 ? (image.extras ?? []).map((e, i) => extraPanel(e, photoW + faceW + i * EXTRA_W, imgH, h)).join('') : '') +
     `</g>`
   )
 }
 
+/**
+ * The face-view panel at x = `x0`: a divider, the face image upright and
+ * unmirrored (the picture's view never applies here), and the side caption.
+ */
+function facePanel(face: FaceImage, x0: number, faceW: number, imgH: number, h: number): string {
+  const inner = faceW - 2 * PICTURE_PAD
+  return (
+    `<line x1="${fmt(x0)}" y1="0" x2="${fmt(x0)}" y2="${fmt(h)}" stroke="#444" stroke-width="0.2"/>` +
+    `<image class="face-view" href="${escapeXml(face.href)}" x="${fmt(x0 + PICTURE_PAD)}" y="${fmt(PICTURE_PAD)}" ` +
+    `width="${fmt(inner)}" height="${fmt(imgH - 2 * PICTURE_PAD)}" preserveAspectRatio="xMidYMid meet"/>` +
+    svgText(x0 + faceW / 2, imgH + PICTURE_CAPTION_H * 0.7, faceCaption(face.side), {
+      size: MIN_FONT,
+      anchor: 'middle',
+      weight: 'bold'
+    })
+  )
+}
+
+/** One accessory panel at x = `x0`: a divider, the photo fitted upright, its part number under it. */
+function extraPanel(e: ExtraImage, x0: number, imgH: number, h: number): string {
+  const inner = EXTRA_W - 2 * PICTURE_PAD
+  return (
+    `<line x1="${fmt(x0)}" y1="0" x2="${fmt(x0)}" y2="${fmt(h)}" stroke="#444" stroke-width="0.2"/>` +
+    `<image class="accessory" href="${escapeXml(e.href)}" x="${fmt(x0 + PICTURE_PAD)}" y="${fmt(PICTURE_PAD)}" ` +
+    `width="${fmt(inner)}" height="${fmt(imgH - 2 * PICTURE_PAD)}" preserveAspectRatio="xMidYMid meet"/>` +
+    svgText(x0 + EXTRA_W / 2, imgH + PICTURE_CAPTION_H * 0.7, fitText(e.caption, MIN_FONT, inner), {
+      size: MIN_FONT,
+      anchor: 'middle'
+    })
+  )
+}
+
 /** The photo under a non-identity view, centred on the frame's image area. */
-function rotatedPhoto(href: string, w: number, imgH: number, iw: number, ih: number, v: PictureView): string {
+function rotatedPhoto(
+  href: string,
+  w: number,
+  imgH: number,
+  iw: number,
+  ih: number,
+  v: PictureView,
+  trueScale = false
+): string {
   // The pad is taken off the FRAME, not off the photo: the photo's box is
   // shrunk until its ROTATED bounding box fits inside the frame's inner rect,
   // which is the same rule the identity path follows (draw into `w - 2p` by
@@ -174,7 +371,10 @@ function rotatedPhoto(href: string, w: number, imgH: number, iw: number, ih: num
   const { cos, sin } = absTrig(v.rotationDeg ?? 0)
   const bboxW = cos * iw + sin * ih
   const bboxH = sin * iw + cos * ih
-  const k = Math.min((w - 2 * PICTURE_PAD) / Math.max(bboxW, EPS), (imgH - 2 * PICTURE_PAD) / Math.max(bboxH, EPS))
+  // A true-scale photo keeps its size: its panel was already sized around the turned box.
+  const k = trueScale
+    ? 1
+    : Math.min((w - 2 * PICTURE_PAD) / Math.max(bboxW, EPS), (imgH - 2 * PICTURE_PAD) / Math.max(bboxH, EPS))
   const dw = Math.max(0, iw * k)
   const dh = Math.max(0, ih * k)
   const sx = v.flipH ? -1 : 1
