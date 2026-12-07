@@ -72,11 +72,21 @@ export interface FaceImage {
   widthMm?: number
 }
 
+/** Bounds on a true-scale photo's width (mm): a hand-edited record cannot make it vanish or eat the sheet. */
+export const PHOTO_W_MIN = 2
+export const PHOTO_W_MAX = 120
+
 /** One part photo, ready to reference from SVG. `pxW`/`pxH` give the aspect only. */
 export interface PartImage {
   href: string
   pxW: number
   pxH: number
+  /**
+   * The photo's real width at 1:1 (mm, the library record's `picture.widthMm`).
+   * Set, the photo prints TO SCALE, centred in a panel at least `PICTURE_W`
+   * wide; absent, it is fitted to the fixed `PICTURE_W` block as before.
+   */
+  widthMm?: number
   /** The housing's face view, drawn to the right of the photo (connectors only). */
   face?: FaceImage
 }
@@ -182,14 +192,32 @@ export function pictureBlockSize(
   // Bounding box of the unit photo (width 1, height ih0) turned by θ.
   const bw = cos + ih0 * sin
   const bh = sin + ih0 * cos
+  const faceW = image.face ? faceWidth(image.face) : 0
+  const trueW = trueScaleWidth(image)
+  if (trueW !== undefined) {
+    // To scale: the photo is exactly `trueW` wide whatever the view, and the
+    // panel grows around it (never below PICTURE_W, so the caption keeps its
+    // room and a column of blocks still lines up). No height cap: capping
+    // would shrink the photo, which is the one thing a scale drawing must not do.
+    const photoW = Math.max(PICTURE_W, trueW * bw + 2 * PICTURE_PAD)
+    const photoH = Math.max(PICTURE_MIN_IMG_H, trueW * bh + 2 * PICTURE_PAD)
+    const imgH = image.face ? Math.max(photoH, faceImgH(image.face)) : photoH
+    return { w: photoW + faceW, imgH, h: imgH + PICTURE_CAPTION_H, iw: trueW, ih: trueW * ih0, faceW, trueScale: true }
+  }
   let s = PICTURE_W / bw
   if (s * bh > PICTURE_MAX_H) s = PICTURE_MAX_H / bh
   const photoH = Math.max(PICTURE_MIN_IMG_H, s * bh)
   // A face view widens the block by its own panel, and the taller of the two
   // images sets the shared image row; the photo is centred in the extra height.
-  const faceW = image.face ? faceWidth(image.face) : 0
   const imgH = image.face ? Math.max(photoH, faceImgH(image.face)) : photoH
   return { w: PICTURE_W + faceW, imgH, h: imgH + PICTURE_CAPTION_H, iw: s, ih: s * ih0, faceW }
+}
+
+/** The photo's true width (mm), clamped, or undefined to fit it to the fixed block. */
+function trueScaleWidth(image: PartImage): number | undefined {
+  const w = image.widthMm
+  if (typeof w !== 'number' || !Number.isFinite(w) || w <= 0) return undefined
+  return Math.min(PHOTO_W_MAX, Math.max(PHOTO_W_MIN, w))
 }
 
 /**
@@ -204,6 +232,8 @@ export interface PictureBlockSize {
   iw: number
   ih: number
   faceW: number
+  /** The photo is drawn at exactly `iw` by `ih` (1:1), never fitted to its panel. */
+  trueScale?: boolean
 }
 
 /**
@@ -231,10 +261,14 @@ export function renderPictureBlock(
   const inner = photoW - 2 * PICTURE_PAD
   const v = normaliseView(view)
   const href = escapeXml(image.href)
-  const photo = isIdentityView(v)
-    ? `<image href="${href}" x="${fmt(PICTURE_PAD)}" y="${fmt(PICTURE_PAD)}" ` +
-      `width="${fmt(inner)}" height="${fmt(imgH - 2 * PICTURE_PAD)}" preserveAspectRatio="xMidYMid meet"/>`
-    : rotatedPhoto(href, photoW, imgH, iw, ih, v)
+  const photo = !isIdentityView(v)
+    ? rotatedPhoto(href, photoW, imgH, iw, ih, v, size.trueScale === true)
+    : size.trueScale
+      ? // To scale: its own size, centred — fitting it to the panel would undo the scale.
+        `<image href="${href}" x="${fmt((photoW - iw) / 2)}" y="${fmt((imgH - ih) / 2)}" ` +
+        `width="${fmt(iw)}" height="${fmt(ih)}" preserveAspectRatio="xMidYMid meet"/>`
+      : `<image href="${href}" x="${fmt(PICTURE_PAD)}" y="${fmt(PICTURE_PAD)}" ` +
+        `width="${fmt(inner)}" height="${fmt(imgH - 2 * PICTURE_PAD)}" preserveAspectRatio="xMidYMid meet"/>`
   return (
     `<g class="picture-block">` +
     `<rect x="0" y="0" width="${fmt(w)}" height="${fmt(h)}" fill="#fff" stroke="#444" stroke-width="0.3"/>` +
@@ -267,7 +301,15 @@ function facePanel(face: FaceImage, x0: number, faceW: number, imgH: number, h: 
 }
 
 /** The photo under a non-identity view, centred on the frame's image area. */
-function rotatedPhoto(href: string, w: number, imgH: number, iw: number, ih: number, v: PictureView): string {
+function rotatedPhoto(
+  href: string,
+  w: number,
+  imgH: number,
+  iw: number,
+  ih: number,
+  v: PictureView,
+  trueScale = false
+): string {
   // The pad is taken off the FRAME, not off the photo: the photo's box is
   // shrunk until its ROTATED bounding box fits inside the frame's inner rect,
   // which is the same rule the identity path follows (draw into `w - 2p` by
@@ -277,7 +319,10 @@ function rotatedPhoto(href: string, w: number, imgH: number, iw: number, ih: num
   const { cos, sin } = absTrig(v.rotationDeg ?? 0)
   const bboxW = cos * iw + sin * ih
   const bboxH = sin * iw + cos * ih
-  const k = Math.min((w - 2 * PICTURE_PAD) / Math.max(bboxW, EPS), (imgH - 2 * PICTURE_PAD) / Math.max(bboxH, EPS))
+  // A true-scale photo keeps its size: its panel was already sized around the turned box.
+  const k = trueScale
+    ? 1
+    : Math.min((w - 2 * PICTURE_PAD) / Math.max(bboxW, EPS), (imgH - 2 * PICTURE_PAD) / Math.max(bboxH, EPS))
   const dw = Math.max(0, iw * k)
   const dh = Math.max(0, ih * k)
   const sx = v.flipH ? -1 : 1

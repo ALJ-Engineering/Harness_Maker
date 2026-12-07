@@ -12,16 +12,23 @@ import type { LibraryFaceView } from './librarySchema'
  * sides are mirror images, so an unlabelled view would mislead. A face view is
  * drawn inside the photo's block, so a part with no photo shows no face view
  * either.
+ *
+ * `photoWidths` (part number to the record's `picture.widthMm`) prints a photo
+ * to scale; see `PartImage.widthMm`.
  */
 export function partImagesFor(
   partNumbers: readonly string[],
   byStem: Record<string, PartImage>,
-  faceViews: Record<string, LibraryFaceView> = {}
+  faceViews: Record<string, LibraryFaceView> = {},
+  photoWidths: Record<string, number> = {}
 ): PartImages {
   const out: PartImages = {}
   for (const pn of partNumbers) {
-    const photo = byStem[sanitisePartNumber(pn)]
-    if (!photo) continue
+    const listed = byStem[sanitisePartNumber(pn)]
+    if (!listed) continue
+    // The record's `picture.widthMm` makes the photo print to scale.
+    const w = photoWidths[pn]
+    const photo = w !== undefined && w > 0 ? { ...listed, widthMm: w } : listed
     const spec = faceViews[pn]
     const face = spec ? byStem[sanitisePartNumber(faceImageKey(pn))] : undefined
     out[pn] =

@@ -33,7 +33,8 @@ export function usePartImages(
    * Face-view specs from the parts LIBRARY records, by part number. A face
    * picture is attached to a part's photo only when its record names the side.
    */
-  faceViews: Record<string, LibraryFaceView> = {}
+  faceViews: Record<string, LibraryFaceView> = {},
+  photoWidths: Record<string, number> = {}
 ): {
   images: PartImages
   byStem: Record<string, PartImage>
@@ -82,9 +83,10 @@ export function usePartImages(
   // Same reasoning for the face specs: the caller derives them from the
   // library listing, so key on their content, not on the object.
   const faceKey = JSON.stringify(faceViews)
+  const widthKey = JSON.stringify(photoWidths)
   const images = useMemo<PartImages>(
-    () => partImagesFor(key ? key.split(KEY_SEP) : [], byStem, JSON.parse(faceKey)),
-    [byStem, key, faceKey]
+    () => partImagesFor(key ? key.split(KEY_SEP) : [], byStem, JSON.parse(faceKey), JSON.parse(widthKey)),
+    [byStem, key, faceKey, widthKey]
   )
 
   const importFor = useCallback(

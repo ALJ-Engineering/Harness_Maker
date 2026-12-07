@@ -61,14 +61,18 @@ export async function runHeadlessExport(
     const listing = await listParts(libDir)
     const used = bodyPartNumbers(doc)
     const faceViews: Record<string, LibraryFaceView> = {}
+    const photoWidths: Record<string, number> = {}
     for (const part of listing.parts) {
+      if (!used.includes(part.partNumber)) continue
       const fv = part.connector?.faceView
-      if (fv && used.includes(part.partNumber)) faceViews[part.partNumber] = fv
+      if (fv) faceViews[part.partNumber] = fv
+      const w = part.picture?.widthMm
+      if (w !== undefined && w > 0) photoWidths[part.partNumber] = w
     }
     const byStem: Record<string, PartImage> = {}
     for (const [stem, img] of Object.entries(await listImages(imageDir)))
       byStem[stem] = { href: imageHref(stem), pxW: img.pxW, pxH: img.pxH }
-    const planned = partImagesFor(used, byStem, faceViews)
+    const planned = partImagesFor(used, byStem, faceViews, photoWidths)
     const keys = usedPictureParts(doc, planned)
     const dataUrls = Object.fromEntries(
       await Promise.all(keys.map(async (k) => [k, await imageDataUrl(imageDir, k)] as const))
