@@ -44,6 +44,17 @@ export function bodyPartNumbers(doc: HarnessDocument, id: Id): string[] {
   return out
 }
 
+/**
+ * A connector's accessories (hood / backshell, cover, boot…), deduped, in
+ * document order: each gets its own panel in the connector's picture block.
+ */
+export function accessoryPartNumbers(doc: HarnessDocument, id: Id): string[] {
+  const out: string[] = []
+  const c = doc.connectors.find((x) => x.id === id)
+  for (const a of c?.accessories ?? []) if (a.partNumber && !out.includes(a.partNumber)) out.push(a.partNumber)
+  return out
+}
+
 /** The part a picture is keyed by: connector housing, terminal part, splice part. */
 export function primaryPartNumber(doc: HarnessDocument, id: Id): string | undefined {
   return bodyPartNumbers(doc, id)[0]

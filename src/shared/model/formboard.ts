@@ -1,6 +1,6 @@
 import type { HarnessDocument, Id, Vec2, RouteNode, Span, LabelKind } from './schema'
 import { routeNodeKey, segmentLengthMm, effectiveSegmentLengthMm, segmentLengthBroken } from './geometry'
-import { computeBom, bomItemsForParts, bomItemForPiece, sleevePieces, type BomLine } from '../export/bom'
+import { computeBom, bomItemsForParts, bomItemForPiece, sleevePieces, wireRefIndex, type BomLine } from '../export/bom'
 import { bodyPartNumbers } from './bodyParts'
 import { LABEL_FONT, MIN_FONT, estTextWidthMm, placementPos } from './anchors'
 import { describeSleeving } from './describe'
@@ -122,6 +122,32 @@ export interface FbText {
 }
 
 /** The `drawing.blocks.textOffsets` key of each formboard text. */
+/**
+ * How a twist is described on the drawing and in the BOM, in the words a
+ * harness maker orders by: pitch (one full turn) and twists per metre, never
+ * the bare "lay", which suppliers read as nothing.
+ */
+export function twistDescription(wireNames: string[], pitchMm?: number): string {
+  // Which wires, by cut-list ref and colour: on a bundle the band alone does not
+  // say which of its wires are twisted, and two pairs would be indistinguishable.
+  const who = wireNames.length ? `${wireNames.join(' + ')} ` : ''
+  const what = `${who}${wireNames.length === 2 ? 'twisted pair' : 'twisted'}`
+  if (pitchMm == null || !(pitchMm > 0)) return what
+  const perM = Math.round(1000 / pitchMm)
+  return `${what}, pitch ${Number(pitchMm.toFixed(2))} mm (${perM} twists/m)`
+}
+
+/** A twist's wires as the cut list names them, with colour: `W1 WH`, `W5 GN/YE`. */
+export function twistWireNames(doc: HarnessDocument, wireIds: Id[], refs: Map<Id, string> = wireRefIndex(doc)): string[] {
+  return wireIds.map((id) => {
+    const w = doc.wires.find((x) => x.id === id)
+    const ref = refs.get(id) ?? '?'
+    if (!w) return ref
+    const colour = [w.color.base, ...(w.color.stripes ?? [])].filter(Boolean).join('/')
+    return colour ? `${ref} ${colour}` : ref
+  })
+}
+
 export const textKey = {
   body: (bodyId: Id): string => `body:${bodyId}`,
   length: (segmentId: Id): string => `len:${segmentId}`,
@@ -412,11 +438,12 @@ export function computeFormboard(
     if (!p) continue
     treatments.push({ kind: 'twist', points: p, layLengthMm: t.layLengthMm })
     if (t.layLengthMm != null) {
-      // Lay length centred over the span's two ends, baseline 2 mm above.
+      // Centred over the span's two ends, BELOW the run: above it, at the
+      // midpoint, sits the bundle's wire count, and the two printed over each other.
       const a = p[0], b = p[p.length - 1]
-      const text = `lay ${Number(t.layLengthMm.toFixed(2))} mm`
+      const text = twistDescription(twistWireNames(doc, t.wireIds), t.layLengthMm)
       const w = estTextWidthMm(text, MIN_FONT)
-      const baselineY = (a.y + b.y) / 2 - 2
+      const baselineY = (a.y + b.y) / 2 + 2 + SMALL_BASELINE
       pushText(
         { key: textKey.twist(t.id), kind: 'twist', text, align: 'middle', baseline: SMALL_BASELINE, fontMm: MIN_FONT, fill: '#9a6500' },
         { x: (a.x + b.x) / 2 - w / 2, y: baselineY - SMALL_BASELINE, w, h: SMALL_BOX_H },
