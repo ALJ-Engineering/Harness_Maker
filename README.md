@@ -123,6 +123,7 @@ npm run harness -- check /abs/path/loom.harness.json
 | `apply <file> <ops.json \| -> [--create]` | apply a batch of operations, all or nothing                  |
 | `check <file>`                            | design-rule findings, wiring table, pinouts, incomplete parts |
 | `show <file>`                             | bodies by designator, part numbers, wires, cables            |
+| `export-pdf <file> [out.pdf] [--tile-a4]` | the drawing-set PDF File ▸ Export writes (starts the app headless; default `<name>-drawing-set.pdf` beside the file) |
 | `library put <record.json>`               | add or replace a part record (refused unless complete); `--datasheet`, `--picture` |
 | `library show \| search \| dir`             | look up records and the library folder in use                |
 | `mcp [--port <n>]`                        | stdio bridge to the app's Agent access (for Claude Desktop)  |

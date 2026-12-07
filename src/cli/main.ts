@@ -11,6 +11,7 @@ import { checkDocument, formatCheck } from './check'
 import { showDocument } from './show'
 import { libraryPut, libraryShow, librarySearch, formatHit } from './library'
 import { resolveMcpPort, runMcpBridge } from './mcpBridge'
+import { exportLauncher, runExport, thisCliFile } from './exportPdf'
 
 export const USAGE = `harness - create and edit wire-harness files headlessly
 
@@ -23,6 +24,9 @@ Commands:
                                      apply an all-or-nothing batch of operations ('-' reads stdin)
   check <file>                       DRC findings, wiring table, connector pinouts, incomplete parts
   show <file>                        bodies by designator with part numbers, wire count, cables
+  export-pdf <file> [<out.pdf>] [--tile-a4]
+                                     the drawing-set PDF, as File > Export > Drawing set writes it
+                                     (default <file dir>/<name>-drawing-set.pdf; starts the app headless)
   library put <record.json> [--datasheet <pdf path | https url>] [--picture <png/jpg path | https url>]
                                      add or replace a part record (refused unless complete)
   library show <partNumber>          one record, its datasheet and picture, and what it lacks
@@ -37,6 +41,7 @@ Options:
   --create        (apply) start a new file instead of editing one
   --datasheet <x> (library put) datasheet PDF path or URL
   --picture <x>   (library put) the part's picture: a PNG or JPEG (at most 5 MB) path or URL
+  --tile-a4       (export-pdf) tile the drawing page on A4 (297 mm roll only)
   --port <n>      (mcp) the app's MCP port (else $HARNESS_MCP_PORT, else the app's setting, else 47100)
 
 Exit codes: 0 ok, 1 refused or failed, 2 usage error.
@@ -63,7 +68,7 @@ function parseArgs(args: string[], valued: string[]): Parsed | { error: string }
         const v = args[++i]
         if (v === undefined) return { error: `--${name} needs a value` }
         flags.set(name, v)
-      } else if (['json', 'create'].includes(name)) flags.set(name, true)
+      } else if (['json', 'create', 'tile-a4'].includes(name)) flags.set(name, true)
       else return { error: `unknown option '${a}'` }
     } else positional.push(a)
   }
@@ -148,6 +153,34 @@ const applyCmd: Command = async (args, io) => {
   if (!r.ok) return fail(r.errors)
   if (json) io.out(JSON.stringify({ ok: true, summary: r.summary }))
   else io.out(r.summary.length ? r.summary.join('\n') : 'no operations')
+  return 0
+}
+
+const exportPdfCmd: Command = async (args, io) => {
+  const p = parseArgs(args, ['library'])
+  if ('error' in p) return usageError(io, p.error)
+  if (p.positional.length < 1 || p.positional.length > 2) return usageError(io, 'export-pdf needs <file> and optionally <out.pdf>')
+  const [file, out] = p.positional
+  const json = asJson(p)
+  if (!existsSync(file)) return refuse(json, io, [`${file} does not exist`])
+  // No library is not an error: the PDF then has no pictures and no logo, as in the app.
+  const libRef = await libraryFor(p, io)
+  if (libRef && !libRef.exists) return refuse(json, io, [missingLibrary(libRef.dir)])
+  const launcher = exportLauncher(thisCliFile())
+  if ('error' in launcher) return refuse(json, io, [launcher.error])
+  let r
+  try {
+    r = await runExport(
+      launcher,
+      { input: file, output: out, library: libRef?.dir ?? '', tileA4: p.flags.get('tile-a4') === true },
+      io.env
+    )
+  } catch (e) {
+    return refuse(json, io, [`cannot start the app: ${(e as Error).message}`])
+  }
+  if (!r.ok) return refuse(json, io, r.errors)
+  if (json) io.out(JSON.stringify(r))
+  else io.out([`exported ${r.file} (${r.pages} page${r.pages === 1 ? '' : 's'})`, ...r.warnings.map((w) => `warning: ${w}`)].join('\n'))
   return 0
 }
 
@@ -281,6 +314,7 @@ const COMMANDS: Record<string, Command> = {
   apply: applyCmd,
   check: checkCmd,
   show: showCmd,
+  'export-pdf': exportPdfCmd,
   library: libraryCmd,
   mcp: mcpCmd
 }
