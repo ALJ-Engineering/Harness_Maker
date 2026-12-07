@@ -8,13 +8,22 @@ import { buildDrawingSet, type DrawingSetOutput } from '@shared/print/drawingSet
 import { pageSetToHtml } from '@shared/print/html'
 import { sheetMm } from '@shared/print/sheet'
 import type { PartImages } from '@shared/print/picture'
-import { computeFormboard } from '@shared/model/formboard'
-import { primaryPartNumber } from '@shared/model/bodyParts'
-import { faceImageKey } from '@shared/parts/images'
+import {
+  drawingSetFileName,
+  exportBase,
+  pdfTitle,
+  skippedPictureLine,
+  usedPictureParts,
+  withDataUris
+} from '@shared/print/exportSet'
 import type { HarnessDocument } from '@shared/model/schema'
 import type { PrintBranding } from '@shared/print/titleBlock'
 
 const DEFAULT_NAME = 'untitled.harness.json'
+
+// The pure export helpers live in `@shared/print/exportSet` (the headless
+// `harness export-pdf` uses them too); re-exported for existing importers.
+export { skippedPictureLine, usedPictureParts, withDataUris }
 
 /**
  * Build the whole drawing set for a PDF export — pure, no IO. The result is
@@ -40,64 +49,6 @@ export function buildExport(
   branding: PrintBranding = {}
 ): DrawingSetOutput {
   return buildDrawingSet(doc, sheetMm(doc.drawing.sheet), branding, images)
-}
-
-/**
- * Re-point every picture at a `data:` URI for the PRINT window. The canvas uses
- * `parts-image://` hrefs, but the hidden `printToPDF` window is a different
- * `BrowserWindow` and Chromium will not fetch a custom scheme from inside the
- * printed document — an unresolvable href prints as a blank frame. A part with
- * no data URL (the file vanished between listing and export) is DROPPED rather
- * than drawn empty, so the planner reserves no block for it.
- *
- * Pure: the IO (`parts:imageDataUrl`) happens in `exportPdf`, this only swaps.
- */
-export function withDataUris(images: PartImages, dataUrls: Record<string, string | null>): PartImages {
-  const out: PartImages = {}
-  for (const [pn, img] of Object.entries(images)) {
-    const d = dataUrls[pn]
-    if (!d) continue
-    // A face view is inlined the same way, under its own key; one that could
-    // not be read is dropped on its own and the photo still prints.
-    const { face, ...photo } = img
-    const fd = face ? dataUrls[faceImageKey(pn)] : null
-    out[pn] = face && fd ? { ...photo, href: d, face: { ...face, href: fd } } : { ...photo, href: d }
-  }
-  return out
-}
-
-/**
- * The warning line for pictures the export could not inline, or undefined when
- * none were. Spec §5.3 caps `parts:imageDataUrl` at 5 MB and returns null past
- * it (also for a file that vanished or stopped being readable between the
- * listing and the export) — `withDataUris` then DROPS the picture, so without
- * this line the PDF just silently comes out without a photo the canvas showed.
- */
-export function skippedPictureLine(skipped: string[]): string | undefined {
-  if (skipped.length === 0) return undefined
-  return `⚠ ${skipped.length} picture(s) skipped (over 5 MB or unreadable): ${skipped.join(', ')}`
-}
-
-/**
- * Image keys that actually name a picture in this document, deduped: each
- * used part number, plus its face-view key (`faceImageKey`) when it has one.
- */
-export function usedPictureParts(doc: HarnessDocument, images: PartImages): string[] {
-  const used = new Set<string>()
-  for (const b of computeFormboard(doc).bodies) {
-    const pn = primaryPartNumber(doc, b.id)
-    if (pn && images[pn]) {
-      used.add(pn)
-      if (images[pn].face) used.add(faceImageKey(pn))
-    }
-  }
-  return [...used]
-}
-
-/** `<title>` for the exported PDF: part number (or title) plus revision. */
-function pdfTitle(doc: HarnessDocument, base: string): string {
-  const tb = doc.drawing.titleBlock
-  return [tb?.partNumber ?? tb?.title ?? base, tb?.revision].filter(Boolean).join(' ')
 }
 
 /**
@@ -152,13 +103,6 @@ function loadOpened(res: { path: string; content: string }): void {
 export function baseName(path: string | null): string {
   if (!path) return 'Untitled'
   return path.split(/[\\/]/).pop() ?? path
-}
-
-/** A clean base for export filenames, derived from the open document. */
-function exportBase(path: string | null): string {
-  if (!path) return 'harness'
-  const file = path.split(/[\\/]/).pop() ?? path
-  return file.replace(/\.harness\.json$/i, '').replace(/\.[^.]+$/, '') || 'harness'
 }
 
 /**
@@ -246,7 +190,7 @@ export function useFileOps(): {
           heightMm: p.sheet.hMm,
           ...(tileA4 && i === 0 ? { tileA4: true } : {})
         })),
-        defaultPath: `${base}-drawing-set${tileA4 ? '-A4' : ''}.pdf`,
+        defaultPath: drawingSetFileName(filePath, tileA4),
         title: 'Export drawing set (PDF)'
       })
       // The export dialog's summary is built synchronously from the plan and
