@@ -106,7 +106,7 @@ describe('formboard texts', () => {
     const t = byKey(layout.texts, textKey.body(c1))
     expect(svg).toContain(`class="body-label" x="${Number(t.box.x.toFixed(2))}"`)
     expect(svg).toContain('class="text-leader"')
-    expect(svg).toContain('>twisted pair, pitch 25 mm (40 twists/m)</text>')
+    expect(svg).toContain('twisted pair, pitch 25 mm (40 twists/m)</text>')
     expect(svg).toContain('>Callout: hello</text>')
     // Every text exactly once.
     for (const x of layout.texts) expect(svg.split(`>${x.text.replace(/&/g, '&amp;')}</text>`).length - 1).toBeGreaterThanOrEqual(1)
@@ -152,8 +152,8 @@ describe('textOffsets keys and loading', () => {
 import { twistDescription } from './formboard'
 describe('twistDescription', () => {
   it('says pitch and twists per metre, never "lay"', () => {
-    expect(twistDescription(2, 25)).toBe('twisted pair, pitch 25 mm (40 twists/m)')
-    expect(twistDescription(3, 30)).toBe('twisted, 3 wires, pitch 30 mm (33 twists/m)')
-    expect(twistDescription(2)).toBe('twisted pair')
+    expect(twistDescription(['W1 WH', 'W2 BU'], 25)).toBe('W1 WH + W2 BU twisted pair, pitch 25 mm (40 twists/m)')
+    expect(twistDescription(['W1 WH', 'W2 BU', 'W3 BK'], 30)).toBe('W1 WH + W2 BU + W3 BK twisted, pitch 30 mm (33 twists/m)')
+    expect(twistDescription(['W1 WH', 'W2 BU'])).toBe('W1 WH + W2 BU twisted pair')
   })
 })

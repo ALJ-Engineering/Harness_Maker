@@ -287,7 +287,7 @@ describe('computeTreatmentLines', () => {
     expect(lines).toHaveLength(1)
     expect(lines[0].kind).toBe('twist')
     expect(lines[0].ref).toBe('tw1')
-    expect(lines[0].description).toBe('twisted')
+    expect(lines[0].description).toBe('W1 RD twisted')
     expect(lines[0].lengthMm).toBeCloseTo(50)
   })
 
@@ -302,7 +302,8 @@ describe('computeTreatmentLines', () => {
       }
     ]
     const lines = computeTreatmentLines(d)
-    expect(lines[0].description).toBe('twisted pair, pitch 25 mm (40 twists/m)')
+    // w2 is not in this document: its ref prints as '?'
+    expect(lines[0].description).toBe('W1 RD + ? twisted pair, pitch 25 mm (40 twists/m)')
   })
 
   it('returns null length when segment is unplaced', () => {

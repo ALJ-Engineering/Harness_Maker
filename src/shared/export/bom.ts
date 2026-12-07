@@ -1,6 +1,6 @@
 import type { HarnessDocument, PartRef, LabelKind, Id, Sleeving } from '../model/schema'
 import { describeEndpoint, describeSleeving } from '../model/describe'
-import { twistDescription } from '../model/formboard'
+import { twistDescription, twistWireNames } from '../model/formboard'
 import { wireLength, spanLengthMm, spanPieceLengthsMm, bundleLengthMm, type LengthSource } from '../model/geometry'
 import { sortedCavities } from '../model/anchors'
 
@@ -300,7 +300,7 @@ export function computeTreatmentLines(doc: HarnessDocument): TreatmentLine[] {
     lines.push({
       kind: 'twist',
       ref: tw.id,
-      description: twistDescription(tw.wireIds.length, tw.layLengthMm),
+      description: twistDescription(twistWireNames(doc, tw.wireIds), tw.layLengthMm),
       lengthMm: spanLengthMm(doc, tw.span)
     })
   }
