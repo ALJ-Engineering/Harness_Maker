@@ -7,7 +7,7 @@ import { sanitisePartNumber } from './images'
  * document references parts by `PartRef` only and must open without any
  * library present. Versioned independently.
  */
-export const LIBRARY_VERSION = '1.2.0'
+export const LIBRARY_VERSION = '1.3.0'
 
 export const PART_KINDS = [
   'connector', 'pin', 'seal', 'plug', 'accessory',
@@ -49,6 +49,15 @@ export interface LibraryFaceView {
   widthMm?: number
 }
 
+/**
+ * The part photo's real size (1.3.0): `widthMm` is how wide the WHOLE picture
+ * `images/<stem>.<ext>` is at 1:1, so the formboard prints it to scale instead
+ * of at the fixed block width. Absent = the old fixed-width block.
+ */
+export interface LibraryPicture {
+  widthMm?: number
+}
+
 export interface LibraryPart {
   libraryVersion: string
   partNumber: string
@@ -57,6 +66,7 @@ export interface LibraryPart {
   manufacturer?: string
   datasheetUrl?: string
   notes?: string
+  picture?: LibraryPicture
   connector?: {
     gender?: 'male' | 'female' | 'hybrid'
     matesWith?: string
@@ -177,7 +187,7 @@ export function parseLibraryPart(
 
   // The file's own `libraryVersion` field is ignored and overwritten with the
   // running app's `LIBRARY_VERSION`. 1.1.0 is additive (the optional `cable`
-  // block), as is 1.2.0 (the optional `connector.faceView`), so no major-version gate is needed yet; add one here (read
+  // block), as are 1.2.0 (the optional `connector.faceView`) and 1.3.0 (the optional `picture`), so no major-version gate is needed yet; add one here (read
   // `raw.libraryVersion`, refuse or migrate an incompatible major) when the format
   // first changes incompatibly.
   const part: LibraryPart = { libraryVersion: LIBRARY_VERSION, partNumber, kind, description: raw.description }
@@ -187,6 +197,11 @@ export function parseLibraryPart(
   if (manufacturer) part.manufacturer = manufacturer
   if (datasheetUrl) part.datasheetUrl = datasheetUrl
   if (notes) part.notes = notes
+  // Lenient: a bad width drops the block and the photo prints at the fixed size.
+  if (isRec(raw.picture)) {
+    const w = optNum(raw.picture.widthMm)
+    if (w !== undefined && w > 0) part.picture = { widthMm: w }
+  }
 
   if (kind === 'connector') {
     if (!isRec(raw.connector)) return { error: 'connector kind needs a connector block' }

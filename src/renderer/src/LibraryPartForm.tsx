@@ -460,6 +460,23 @@ export function LibraryPartForm({
         onRemove={() => pn && void parts.remove(pn)}
         onChooseDir={() => void library.chooseDir()}
       />
+      {/* The photo's real width: set, the formboard prints the photo to scale
+          (1:1) instead of at the fixed block width. */}
+      <Field label="Picture width (mm, to scale)">
+        <NumberEdit
+          value={draft.picture?.widthMm}
+          optional
+          min={0}
+          onCommit={(v) =>
+            setDraft((d) => {
+              const next = { ...d }
+              if (v === undefined || v <= 0) delete next.picture
+              else next.picture = { widthMm: v }
+              return next
+            })
+          }
+        />
+      </Field>
 
       <Field label="Datasheet">
         <span className="pf-actions">

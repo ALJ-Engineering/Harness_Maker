@@ -202,7 +202,16 @@ export function AppShell(): React.JSX.Element {
     }
     return out
   }, [partNumbers, library.byPn])
-  const parts = usePartImages(partNumbers, faceViews)
+  // Real photo widths (records' `picture.widthMm`): those photos print to scale.
+  const photoWidths = useMemo(() => {
+    const out: Record<string, number> = {}
+    for (const pn of partNumbers) {
+      const w = library.byPn.get(pn)?.picture?.widthMm
+      if (w !== undefined && w > 0) out[pn] = w
+    }
+    return out
+  }, [partNumbers, library.byPn])
+  const parts = usePartImages(partNumbers, faceViews, photoWidths)
   const drcCatalog = library.catalog
 
   // The board plan's warnings for the fixed sheet. The canvas plans the same

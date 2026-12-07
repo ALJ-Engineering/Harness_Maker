@@ -107,8 +107,8 @@ describe('cable block (library 1.1.0)', () => {
   const core: LibraryCableCore = { name: '1', color: 'BK', gauge: { value: 1, unit: 'mm2' } }
 
   it('is library 1.2.0', () => {
-    expect(LIBRARY_VERSION).toBe('1.2.0')
-    expect(JSON.parse(serializeLibraryPart(can)).libraryVersion).toBe('1.2.0')
+    expect(LIBRARY_VERSION).toBe('1.3.0')
+    expect(JSON.parse(serializeLibraryPart(can)).libraryVersion).toBe('1.3.0')
   })
   it('round-trips a CAN cable unchanged', () => {
     expect(parseLibraryPart(serializeLibraryPart(can))).toEqual({ part: can })
