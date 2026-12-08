@@ -67,6 +67,8 @@ export interface FbSegment {
   specifiedLengthMm?: number
   /** Typed length no longer matches the drawing (see `segmentLengthBroken`). */
   broken: boolean
+  /** A sleeve covers this segment, so its callout already gives the length. */
+  sleeved?: boolean
 }
 export interface FbTreatment {
   kind: 'sleeving' | 'twist'
@@ -151,6 +153,7 @@ export function twistWireNames(doc: HarnessDocument, wireIds: Id[], refs: Map<Id
 export const textKey = {
   body: (bodyId: Id): string => `body:${bodyId}`,
   length: (segmentId: Id): string => `len:${segmentId}`,
+  bundleLength: (segmentId: Id): string => `blen:${segmentId}`,
   sleeve: (sleevingId: Id, piece: number): string => `sleeve:${sleevingId}:${piece}`,
   twist: (twistId: Id): string => `twist:${twistId}`,
   label: (labelId: Id): string => `label:${labelId}`
@@ -216,6 +219,11 @@ export interface FbLayout {
  */
 export function lengthLabel(lengthMm?: number | null): string {
   return runLabel(null, lengthMm)
+}
+
+/** The text on a run: a bundle's wire count, else the single wire's length. */
+export function segmentRunText(seg: FbSegment): string {
+  return seg.bundle ? String(seg.wireIds.length) : lengthLabel(seg.lengthMm)
 }
 
 export function runLabel(gauge?: string | null, lengthMm?: number | null): string {
@@ -339,6 +347,7 @@ export function computeFormboard(
       lengthMm: effectiveSegmentLengthMm(doc, seg.id), drawnLengthMm: segmentLengthMm(doc, seg.id),
       broken: segmentLengthBroken(doc, seg.id)
     }
+    if (doc.sleeving.some((s) => s.span.segmentIds.includes(seg.id))) seg2.sleeved = true
     if (seg.specifiedLengthMm != null) seg2.specifiedLengthMm = seg.specifiedLengthMm
     if (wireIds.length === 1) {
       const w = doc.wires.find((x) => x.id === wireIds[0])
@@ -349,9 +358,9 @@ export function computeFormboard(
       }
     }
     segments.push(seg2)
-    // The run's text: its wire count on a bundle, else its length — centred
+    // The run's text (`segmentRunText`), centred
     // over the midpoint, baseline 1.5 mm (bundle) / 1 mm (wire) above it.
-    const runText = seg2.bundle ? String(wireIds.length) : lengthLabel(seg2.lengthMm)
+    const runText = segmentRunText(seg2)
     if (runText) {
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
       const w = estTextWidthMm(runText, MIN_FONT)
@@ -363,6 +372,22 @@ export function computeFormboard(
           ...(!seg2.bundle && seg2.broken ? { fill: '#d32f2f' } : {})
         },
         { x: mid.x - w / 2, y: baselineY - SMALL_BASELINE, w, h: SMALL_BOX_H },
+        (box) => nearestOnPolyline([a, b], centre(box))
+      )
+    }
+    // A bundle with no sleeve callout to give its length gets it as a text of
+    // its own, under the midpoint.
+    const bundleLength = seg2.bundle && !seg2.sleeved ? lengthLabel(seg2.lengthMm) : ''
+    if (bundleLength) {
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+      const w = estTextWidthMm(bundleLength, MIN_FONT)
+      pushText(
+        {
+          key: textKey.bundleLength(seg.id), kind: 'length', text: bundleLength, align: 'middle',
+          baseline: SMALL_BASELINE, fontMm: MIN_FONT,
+          ...(seg2.broken ? { fill: '#d32f2f' } : {})
+        },
+        { x: mid.x - w / 2, y: mid.y + 1.5, w, h: SMALL_BOX_H },
         (box) => nearestOnPolyline([a, b], centre(box))
       )
     }

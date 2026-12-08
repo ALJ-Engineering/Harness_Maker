@@ -2,9 +2,9 @@ import type { Approval, TitleBlock } from '@shared/model/schema'
 import { DEFAULT_CONFIDENTIALITY } from '@shared/model/schema'
 import { fmt, fitText, svgText, wrapText, PT } from './text'
 
-/** Overall title-block footprint in mm (mirrors the reference drawing's bottom-right block). */
-export const TITLE_BLOCK_W = 150
-export const TITLE_BLOCK_H = 30
+/** Overall title-block footprint in mm. */
+export const TITLE_BLOCK_W = 180
+export const TITLE_BLOCK_H = 44
 
 /**
  * Print-time branding assets. The logo comes from the parts library
@@ -14,30 +14,35 @@ export interface PrintBranding {
   logoDataUri?: string
 }
 
-// Column widths (mm), left to right, summing to TITLE_BLOCK_W.
-const COL_TITLE_W = 50 // Title / Description, stacked
-const COL_PN_W = 30 // Part Number / Revision, stacked
-const COL_APPROVALS_W = 40 // approvals grid
-const COL_BRAND_W = TITLE_BLOCK_W - COL_TITLE_W - COL_PN_W - COL_APPROVALS_W // logo + confidentiality
+// Left half: Title, Description, then Part Number beside Revision.
+const INFO_W = 90
+const TITLE_H = 12
+const DESCRIPTION_H = 18
+const PN_H = TITLE_BLOCK_H - TITLE_H - DESCRIPTION_H
+const PN_W = 65
 
-const HALF_H = TITLE_BLOCK_H / 2 // 15mm — height of each stacked label/value cell
+// Right half: the approvals table over the logo and confidentiality text.
+const APPROVAL_HEADER_H = 5
+const APPROVAL_ROW_H = 6
+const APPROVAL_ROLE_W = 24
+const APPROVAL_NAME_W = 42
+const APPROVAL_DATE_W = TITLE_BLOCK_W - INFO_W - APPROVAL_ROLE_W - APPROVAL_NAME_W
+const LOGO_W = 28
 
-const APPROVAL_HEADER_H = 4
-const APPROVAL_ROW_H = 5.5
-const APPROVAL_NAME_W = 22
-const APPROVAL_DATE_W = 18
+const LABEL_PT = 6
+const VALUE_PT = 11
 
 /** A bordered cell with a small grey label at the top and a value beneath it. */
 function labelValueCell(x: number, y: number, w: number, h: number, label: string, value: string | undefined): string {
   const parts: string[] = []
   parts.push(`<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}" fill="none" stroke="#888" stroke-width="0.2"/>`)
-  parts.push(svgText(x + 1.5, y + 3.2, label, { size: 5 * PT, fill: '#666' }))
-  parts.push(svgText(x + 1.5, y + h - 2, fitText(value ?? '', 8 * PT, w - 3), { size: 8 * PT, weight: 'bold' }))
+  parts.push(svgText(x + 1.5, y + 3.2, label, { size: LABEL_PT * PT, fill: '#666' }))
+  parts.push(svgText(x + 1.5, y + h - 2, fitText(value ?? '', VALUE_PT * PT, w - 3), { size: VALUE_PT * PT, weight: 'bold' }))
   return parts.join('')
 }
 
 /** Sizes (pt) a wrapped value steps down through, largest first, until it fits its cell. */
-const WRAP_SIZES_PT = [8, 7, 6, 5]
+const WRAP_SIZES_PT = [8, 7, 6]
 /** Top (mm below the cell's top) of the room a wrapped value has, clear of the label. */
 const WRAP_TOP = 4.2
 
@@ -48,15 +53,16 @@ function wrapLines(text: string, fontMm: number, maxWMm: number): string[] {
 
 /**
  * Like `labelValueCell`, but a value too long for one line wraps instead of
- * being clipped: at 8 pt if it fits, else stepping down to 5 pt, and only then
+ * being clipped: at 8 pt if it fits, else stepping down to 6 pt, and only then
  * clipped with an ellipsis. The lines sit at the bottom of the cell, so one
  * line lands where `labelValueCell` puts it.
  */
 function wrappedValueCell(x: number, y: number, w: number, h: number, label: string, value: string | undefined): string {
   const parts: string[] = []
   parts.push(`<rect x="${fmt(x)}" y="${fmt(y)}" width="${fmt(w)}" height="${fmt(h)}" fill="none" stroke="#888" stroke-width="0.2"/>`)
-  parts.push(svgText(x + 1.5, y + 3.2, label, { size: 5 * PT, fill: '#666' }))
-  const maxW = w - 3
+  parts.push(svgText(x + 1.5, y + 3.2, label, { size: LABEL_PT * PT, fill: '#666' }))
+  // Slack for fonts that run wider than the width estimate.
+  const maxW = (w - 3) * 0.92
   const lastBaseline = y + h - 2
   let size = 0
   let lineH = 0
@@ -72,7 +78,7 @@ function wrappedValueCell(x: number, y: number, w: number, h: number, label: str
     lines = [...lines.slice(0, room - 1), fitText(lines.slice(room - 1).join(' '), size, maxW)]
   }
   lines.forEach((ln, i) => {
-    parts.push(svgText(x + 1.5, lastBaseline - (lines.length - 1 - i) * lineH, ln, { size, weight: 'bold' }))
+    parts.push(svgText(x + 1.5, lastBaseline - (lines.length - 1 - i) * lineH, ln, { size }))
   })
   return parts.join('')
 }
@@ -83,32 +89,22 @@ export function renderTitleBlock(x: number, y: number, tb: TitleBlock | undefine
 
   parts.push(`<rect x="${fmt(x)}" y="${fmt(y)}" width="${TITLE_BLOCK_W}" height="${TITLE_BLOCK_H}" fill="none" stroke="#000" stroke-width="0.5"/>`)
 
-  // Left column: Title over Description.
-  parts.push(labelValueCell(x, y, COL_TITLE_W, HALF_H, 'Title', tb?.title))
-  parts.push(wrappedValueCell(x, y + HALF_H, COL_TITLE_W, HALF_H, 'Description', tb?.description))
+  parts.push(labelValueCell(x, y, INFO_W, TITLE_H, 'Title', tb?.title))
+  parts.push(wrappedValueCell(x, y + TITLE_H, INFO_W, DESCRIPTION_H, 'Description', tb?.description))
+  const pnY = y + TITLE_H + DESCRIPTION_H
+  parts.push(labelValueCell(x, pnY, PN_W, PN_H, 'Part Number', tb?.partNumber))
+  parts.push(labelValueCell(x + PN_W, pnY, INFO_W - PN_W, PN_H, 'Revision', tb?.revision))
 
-  // Middle-left column: Part Number over Revision.
-  const pnX = x + COL_TITLE_W
-  parts.push(labelValueCell(pnX, y, COL_PN_W, HALF_H, 'Part Number', tb?.partNumber))
-  parts.push(labelValueCell(pnX, y + HALF_H, COL_PN_W, HALF_H, 'Revision', tb?.revision))
-
-  // Approvals grid: header row (Name/Date) + 4 rows (Drawn By/Eng Approved/Mfg Approved/QA).
-  const gx = pnX + COL_PN_W
-  const gy = y
+  // Approvals table: header row (Name/Date) + 4 rows.
+  const gx = x + INFO_W
+  const gw = TITLE_BLOCK_W - INFO_W
   const gridH = APPROVAL_HEADER_H + 4 * APPROVAL_ROW_H
-  parts.push(`<rect x="${fmt(gx)}" y="${fmt(gy)}" width="${fmt(COL_APPROVALS_W)}" height="${fmt(gridH)}" fill="none" stroke="#888" stroke-width="0.2"/>`)
-  parts.push(`<rect x="${fmt(gx)}" y="${fmt(gy)}" width="${fmt(COL_APPROVALS_W)}" height="${fmt(APPROVAL_HEADER_H)}" fill="#e6e6e6" stroke="#888" stroke-width="0.2"/>`)
-  parts.push(svgText(gx + APPROVAL_NAME_W / 2, gy + APPROVAL_HEADER_H - 0.9, 'Name', { size: 3.4 * PT, anchor: 'middle', weight: 'bold' }))
-  parts.push(
-    svgText(gx + APPROVAL_NAME_W + APPROVAL_DATE_W / 2, gy + APPROVAL_HEADER_H - 0.9, 'Date', {
-      size: 3.4 * PT,
-      anchor: 'middle',
-      weight: 'bold'
-    })
-  )
-  parts.push(
-    `<line x1="${fmt(gx + APPROVAL_NAME_W)}" y1="${fmt(gy)}" x2="${fmt(gx + APPROVAL_NAME_W)}" y2="${fmt(gy + gridH)}" stroke="#888" stroke-width="0.2"/>`
-  )
+  const nameX = gx + APPROVAL_ROLE_W
+  const dateX = nameX + APPROVAL_NAME_W
+  parts.push(`<rect x="${fmt(gx)}" y="${fmt(y)}" width="${fmt(gw)}" height="${fmt(APPROVAL_HEADER_H)}" fill="#e6e6e6" stroke="#888" stroke-width="0.2"/>`)
+  const header = { size: 7 * PT, weight: 'bold' } as const
+  parts.push(svgText(nameX + 1.5, y + APPROVAL_HEADER_H - 1.5, 'Name', header))
+  parts.push(svgText(dateX + 1.5, y + APPROVAL_HEADER_H - 1.5, 'Date', header))
 
   const rows: Array<[string, Approval | undefined]> = [
     ['Drawn By', tb?.drawnBy],
@@ -116,39 +112,34 @@ export function renderTitleBlock(x: number, y: number, tb: TitleBlock | undefine
     ['Mfg Approved', tb?.mfgApproved],
     ['QA', tb?.qa]
   ]
-  const approvalValueFont = 4.2 * PT
-  // Shared baseline convention (see tables.ts): top + h/2 + fontMm*0.35.
-  const approvalValueBaseline = (ry: number): number => ry + APPROVAL_ROW_H / 2 + approvalValueFont * 0.35
+  const font = 8 * PT
   rows.forEach(([label, appr], i) => {
-    const ry = gy + APPROVAL_HEADER_H + i * APPROVAL_ROW_H
-    parts.push(`<rect x="${fmt(gx)}" y="${fmt(ry)}" width="${fmt(COL_APPROVALS_W)}" height="${fmt(APPROVAL_ROW_H)}" fill="none" stroke="#ccc" stroke-width="0.15"/>`)
-    parts.push(svgText(gx + 1, ry + 1.9, label, { size: 2.6 * PT, fill: '#666' }))
-    parts.push(
-      svgText(gx + 1, approvalValueBaseline(ry), fitText(appr?.name ?? '----', approvalValueFont, APPROVAL_NAME_W - 2), {
-        size: approvalValueFont
-      })
-    )
-    parts.push(
-      svgText(gx + APPROVAL_NAME_W + 1, approvalValueBaseline(ry), fitText(appr?.date ?? '----', approvalValueFont, APPROVAL_DATE_W - 2), {
-        size: approvalValueFont
-      })
-    )
+    const ry = y + APPROVAL_HEADER_H + i * APPROVAL_ROW_H
+    // Shared baseline convention (see tables.ts): top + h/2 + fontMm*0.35.
+    const baseline = ry + APPROVAL_ROW_H / 2 + font * 0.35
+    parts.push(`<rect x="${fmt(gx)}" y="${fmt(ry)}" width="${fmt(gw)}" height="${fmt(APPROVAL_ROW_H)}" fill="none" stroke="#888" stroke-width="0.2"/>`)
+    parts.push(svgText(gx + 1.5, baseline, label, { size: 7 * PT, fill: '#444' }))
+    parts.push(svgText(nameX + 1.5, baseline, fitText(appr?.name ?? '----', font, APPROVAL_NAME_W - 2.5), { size: font }))
+    parts.push(svgText(dateX + 1.5, baseline, fitText(appr?.date ?? '----', font, APPROVAL_DATE_W - 2), { size: font }))
   })
+  for (const lx of [nameX, dateX])
+    parts.push(`<line x1="${fmt(lx)}" y1="${fmt(y)}" x2="${fmt(lx)}" y2="${fmt(y + gridH)}" stroke="#888" stroke-width="0.2"/>`)
 
-  // Right cell: logo above wrapped confidentiality text.
-  const rx = gx + COL_APPROVALS_W
-  parts.push(`<rect x="${fmt(rx)}" y="${fmt(y)}" width="${fmt(COL_BRAND_W)}" height="${TITLE_BLOCK_H}" fill="none" stroke="#888" stroke-width="0.2"/>`)
-  const logoX = rx + (COL_BRAND_W - 26) / 2
-  const logoY = y + 1
-  if (branding.logoDataUri?.startsWith('data:image/')) {
-    parts.push(`<image x="${fmt(logoX)}" y="${fmt(logoY)}" width="26" height="8" preserveAspectRatio="xMidYMid meet" href="${branding.logoDataUri}"/>`)
+  // Bottom right: logo beside the wrapped confidentiality text.
+  const by = y + gridH
+  const bh = TITLE_BLOCK_H - gridH
+  parts.push(`<rect x="${fmt(gx)}" y="${fmt(by)}" width="${fmt(gw)}" height="${fmt(bh)}" fill="none" stroke="#888" stroke-width="0.2"/>`)
+  const hasLogo = !!branding.logoDataUri?.startsWith('data:image/')
+  if (hasLogo) {
+    parts.push(`<image x="${fmt(gx + 1.5)}" y="${fmt(by + 1.5)}" width="${LOGO_W}" height="${fmt(bh - 3)}" preserveAspectRatio="xMidYMid meet" href="${branding.logoDataUri}"/>`)
   }
 
   const confidentiality = tb?.confidentiality ?? DEFAULT_CONFIDENTIALITY
-  const lineH = 4.5 * PT + 0.6
-  const lines = wrapText(confidentiality, 4.5 * PT, 28, 3)
+  const smallFont = 5.5 * PT
+  const textX = gx + (hasLogo ? LOGO_W + 3 : 1.5)
+  const lines = wrapText(confidentiality, smallFont, (gx + gw - textX - 1.5) * 0.92, 5)
   lines.forEach((ln, i) => {
-    parts.push(svgText(rx + 1, logoY + 10 + i * lineH, ln, { size: 4.5 * PT, fill: '#444' }))
+    parts.push(svgText(textX, by + 3 + i * (smallFont + 0.35), ln, { size: smallFont, fill: '#444' }))
   })
 
   return `<g class="title-block">${parts.join('')}</g>`
