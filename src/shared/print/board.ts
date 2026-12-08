@@ -56,7 +56,7 @@ import type { HarnessDocument, Id, ToleranceTable, Vec2 } from '../model/schema'
 import { DEFAULT_TOLERANCE_TITLE } from '../model/schema'
 import {
   computeFormboard,
-  lengthLabel,
+  segmentRunText,
   labelDisplayText,
   BODY_DOT_R,
   LABEL_FONT,
@@ -305,8 +305,7 @@ function runHitsRect(l: RunLine, r: Rect): boolean {
 
 /**
  * Every wire run and run label in model mm. Mirrors what `renderDrawingGroup`
- * actually draws: a bundle segment is labelled with its wire count, a
- * single-wire segment with `lengthLabel(length)`, and the text sits with its
+ * actually draws: each segment is labelled with `segmentRunText`, and the text sits with its
  * baseline on the run's midpoint.
  */
 function wireObstacles(layout: FbLayout): WireObstacles {
@@ -319,6 +318,8 @@ function wireObstacles(layout: FbLayout): WireObstacles {
     runs.push({ x1: seg.a.x, y1: seg.a.y, x2: seg.b.x, y2: seg.b.y })
     const r = runText.get(textKey.length(seg.id)) ?? segmentLabelRect(seg)
     if (r) labels.push(r)
+    const second = runText.get(textKey.bundleLength(seg.id))
+    if (second) labels.push(second)
   }
   // A sleeve's callout is text beside the run, read with it like a run label;
   // so is a twist's lay length.
@@ -328,12 +329,11 @@ function wireObstacles(layout: FbLayout): WireObstacles {
 }
 
 /**
- * A run's label box (wire count on a bundle, `lengthLabel(length)` on a
- * single wire), centred over the run's midpoint with its baseline there; null
+ * A run's label box (`segmentRunText`), centred over the run's midpoint with its baseline there; null
  * when the run draws no label.
  */
 function segmentLabelRect(seg: FbSegment): Rect | null {
-  const text = seg.bundle ? String(seg.wireIds.length) : lengthLabel(seg.lengthMm)
+  const text = segmentRunText(seg)
   if (!text) return null
   const midX = (seg.a.x + seg.b.x) / 2
   const midY = (seg.a.y + seg.b.y) / 2

@@ -367,9 +367,10 @@ export interface HarnessState {
    * default. `resolve` looks up a cavity's default pin/seal part number in the
    * library so its `PartRef` carries a real description/manufacturer.
    */
-  addConnectorFromPart: (pos: Vec2, part: LibraryPart, resolve: (pn: string) => LibraryPart | undefined) => Id
-  addFreeTerminalFromPart: (pos: Vec2, part: LibraryPart) => Id
-  addSpliceFromPart: (pos: Vec2, part: LibraryPart) => Id
+  // `count` places that many at once, as ONE undoable edit; returns the first id.
+  addConnectorFromPart: (pos: Vec2, part: LibraryPart, resolve: (pn: string) => LibraryPart | undefined, count?: number) => Id
+  addFreeTerminalFromPart: (pos: Vec2, part: LibraryPart, count?: number) => Id
+  addSpliceFromPart: (pos: Vec2, part: LibraryPart, count?: number) => Id
 
   /**
    * Replace an existing connector's housing/gender/cavities with the template
@@ -582,6 +583,11 @@ function setWireMm(
 }
 
 /** Offset a placement slightly per existing element so adds don't stack exactly. */
+/** Where the `i`th of several bodies placed at once goes: rows of five. */
+function gridPos(pos: Vec2, i: number): Vec2 {
+  return { x: pos.x + (i % 5) * 40, y: pos.y + Math.floor(i / 5) * 40 }
+}
+
 function cascade(pos: Vec2, count: number): Vec2 {
   const step = (count % 8) * 16
   return { x: pos.x + step, y: pos.y + step }
@@ -1339,40 +1345,49 @@ export const useHarnessStore = create<HarnessState>()(
       return id
     },
 
-    addConnectorFromPart: (pos, part, resolve) => {
-      const id = newId()
+    addConnectorFromPart: (pos, part, resolve, count = 1) => {
+      const ids = Array.from({ length: Math.max(1, count) }, () => newId())
       get().applyEdit((d) => {
-        const designator = nextDesignator(DESIGNATOR_PREFIX.connector, allDesignators(d))
-        d.connectors.push({ id, ...instantiateConnector(part, designator, resolve, newId) })
-        d.placements.push({ refId: id, pos: cascade(pos, d.placements.length) })
+        const start = cascade(pos, d.placements.length)
+        ids.forEach((id, i) => {
+          const designator = nextDesignator(DESIGNATOR_PREFIX.connector, allDesignators(d))
+          d.connectors.push({ id, ...instantiateConnector(part, designator, resolve, newId) })
+          d.placements.push({ refId: id, pos: gridPos(start, i) })
+        })
       })
-      return id
+      return ids[0]
     },
 
-    addFreeTerminalFromPart: (pos, part) => {
-      const id = newId()
+    addFreeTerminalFromPart: (pos, part, count = 1) => {
+      const ids = Array.from({ length: Math.max(1, count) }, () => newId())
       get().applyEdit((d) => {
-        d.freeTerminals.push({
-          id,
-          designator: nextDesignator(DESIGNATOR_PREFIX.terminal, allDesignators(d)),
-          ...instantiateFreeTerminal(part)
+        const start = cascade(pos, d.placements.length)
+        ids.forEach((id, i) => {
+          d.freeTerminals.push({
+            id,
+            designator: nextDesignator(DESIGNATOR_PREFIX.terminal, allDesignators(d)),
+            ...instantiateFreeTerminal(part)
+          })
+          d.placements.push({ refId: id, pos: gridPos(start, i) })
         })
-        d.placements.push({ refId: id, pos: cascade(pos, d.placements.length) })
       })
-      return id
+      return ids[0]
     },
 
-    addSpliceFromPart: (pos, part) => {
-      const id = newId()
+    addSpliceFromPart: (pos, part, count = 1) => {
+      const ids = Array.from({ length: Math.max(1, count) }, () => newId())
       get().applyEdit((d) => {
-        d.splices.push({
-          id,
-          designator: nextDesignator(DESIGNATOR_PREFIX.splice, allDesignators(d)),
-          ...instantiateSplice(part)
+        const start = cascade(pos, d.placements.length)
+        ids.forEach((id, i) => {
+          d.splices.push({
+            id,
+            designator: nextDesignator(DESIGNATOR_PREFIX.splice, allDesignators(d)),
+            ...instantiateSplice(part)
+          })
+          d.placements.push({ refId: id, pos: gridPos(start, i) })
         })
-        d.placements.push({ refId: id, pos: cascade(pos, d.placements.length) })
       })
-      return id
+      return ids[0]
     },
 
     // Cavities carry wires (Endpoint.cavityId): each template cavity takes over

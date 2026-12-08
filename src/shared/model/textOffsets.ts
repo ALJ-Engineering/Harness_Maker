@@ -5,7 +5,7 @@ import type { HarnessDocument, Vec2 } from './schema'
  * by the store (drag time) and the loader (load time), so both accept exactly
  * the same keys (ARCHITECTURE pitfall #13).
  *
- * A key names the text's owner: `body:<bodyId>`, `len:<segmentId>`,
+ * A key names the text's owner: `body:<bodyId>`, `len:<segmentId>`, `blen:<segmentId>`,
  * `sleeve:<sleevingId>:<piece>`, `twist:<twistId>`, `label:<labelId>` (see
  * `textKey` in `formboard.ts`).
  */
@@ -29,6 +29,7 @@ export function textKeyOwners(doc: HarnessDocument): (key: string) => boolean {
       case 'body':
         return bodies.has(rest)
       case 'len':
+      case 'blen':
         return segments.has(rest)
       case 'twist':
         return twists.has(rest)

@@ -112,6 +112,7 @@ export function baseName(path: string | null): string {
 export function useFileOps(): {
   open: () => Promise<void>
   openRecent: (path: string) => Promise<void>
+  openStartup: () => Promise<void>
   save: () => Promise<void>
   saveAs: () => Promise<void>
   newDoc: () => void
@@ -149,6 +150,14 @@ export function useFileOps(): {
   const openRecent = useCallback(async (path: string) => {
     if (useHarnessStore.getState().dirty && !window.confirm('Discard unsaved changes?')) return
     const res = await window.api.openRecentDocument(path)
+    if ('error' in res) window.alert(`Could not open file:\n${res.error}`)
+    else loadOpened(res)
+  }, [])
+
+  // The file named on the command line, loaded when the window comes up.
+  const openStartup = useCallback(async () => {
+    const res = await window.api.openStartupDocument()
+    if (!res) return
     if ('error' in res) window.alert(`Could not open file:\n${res.error}`)
     else loadOpened(res)
   }, [])
@@ -218,5 +227,5 @@ export function useFileOps(): {
     if (written) window.alert(`Exported:\n${written.join('\n')}`)
   }, [])
 
-  return { open, openRecent, save, saveAs, newDoc, exportPdf, exportBom }
+  return { open, openRecent, openStartup, save, saveAs, newDoc, exportPdf, exportBom }
 }

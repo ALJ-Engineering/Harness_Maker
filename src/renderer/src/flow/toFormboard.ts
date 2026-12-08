@@ -283,7 +283,7 @@ export function documentToFormboard(
   // Each run's text box centre: the length editor and the rescale arrows sit there.
   const runText = new Map(
     layout.texts
-      .filter((t) => t.kind === 'length')
+      .filter((t) => t.key.startsWith('len:'))
       .map((t) => [t.key.slice('len:'.length), { x: t.box.x + t.box.w / 2, y: t.box.y + t.box.h / 2 }])
   )
   const edges: Edge[] = []

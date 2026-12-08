@@ -2755,3 +2755,23 @@ describe('formboard text offsets', () => {
     expect(s().doc.drawing.blocks?.textOffsets?.[`body:${id}`]).toBeUndefined()
   })
 })
+
+describe('placing several library parts at once', () => {
+  it('adds `count` bodies with their own designators and positions, undone in one step', () => {
+    const s = useHarnessStore.getState()
+    s.newDocument()
+    const part: LibraryPart = {
+      libraryVersion: '1.1.0',
+      partNumber: 'LUG-1',
+      kind: 'terminal',
+      terminal: { kind: 'ring' }
+    } as LibraryPart
+    useHarnessStore.getState().addFreeTerminalFromPart({ x: 0, y: 0 }, part, 7)
+    const { doc } = useHarnessStore.getState()
+    expect(doc.freeTerminals).toHaveLength(7)
+    expect(new Set(doc.freeTerminals.map((t) => t.designator)).size).toBe(7)
+    expect(new Set(doc.placements.map((p) => `${p.pos.x},${p.pos.y}`)).size).toBe(7)
+    useHarnessStore.getState().undo()
+    expect(useHarnessStore.getState().doc.freeTerminals).toHaveLength(0)
+  })
+})
