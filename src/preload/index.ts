@@ -74,6 +74,9 @@ const api = {
   /** Show open dialog + read file. Resolves null if the user cancels. */
   openDocument: (): Promise<OpenResult | null> => ipcRenderer.invoke('doc:open'),
 
+  /** The file named on the command line, once; null when there is none. */
+  openStartupDocument: (): Promise<OpenResult | { error: string } | null> => ipcRenderer.invoke('doc:startup'),
+
   /** Read a file from File ▸ Open Recent. Main reads only a path that is on the list. */
   openRecentDocument: (path: string): Promise<OpenResult | { error: string }> =>
     ipcRenderer.invoke('doc:openRecent', path),

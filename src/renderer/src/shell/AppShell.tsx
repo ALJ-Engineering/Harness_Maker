@@ -120,7 +120,7 @@ export function AppShell(): React.JSX.Element {
   const setSplit = useHarnessStore((s) => s.setSplit)
   const refreshPartRefs = useHarnessStore((s) => s.refreshPartRefs)
 
-  const { open, openRecent, save, saveAs, newDoc, exportPdf, exportBom } = useFileOps()
+  const { open, openRecent, openStartup, save, saveAs, newDoc, exportPdf, exportBom } = useFileOps()
 
   // The UI theme. It reaches the CANVAS only by being threaded into the pane's
   // projection (see `HarnessPane`'s `flow` memo): React Flow repaints an edge on
@@ -394,6 +394,8 @@ export function AppShell(): React.JSX.Element {
   // File ▸ Open Recent ▸ <file>.
   useEffect(() => window.api.onOpenRecent((path) => void openRecent(path)), [openRecent])
 
+  useEffect(() => void openStartup(), [openStartup])
+
   // Keep the window title in sync with file name + dirty state.
   useEffect(() => {
     document.title = `${dirty ? '• ' : ''}${baseName(filePath)} — Harness Editor`
@@ -570,15 +572,15 @@ export function AppShell(): React.JSX.Element {
           library={library}
           parts={parts}
           onClose={() => setLibraryDlg(null)}
-          onPlace={(part) => {
+          onPlace={(part, count) => {
             const pos = addDropPos()
             const id =
               part.kind === 'connector'
-                ? addConnectorFromPart(pos, part, library.resolve)
+                ? addConnectorFromPart(pos, part, library.resolve, count)
                 : part.kind === 'terminal'
-                  ? addFreeTerminalFromPart(pos, part)
+                  ? addFreeTerminalFromPart(pos, part, count)
                   : part.kind === 'splice'
-                    ? addSpliceFromPart(pos, part)
+                    ? addSpliceFromPart(pos, part, count)
                     : null
             if (id) activePane()?.selectById(id)
             setLibraryDlg(null)

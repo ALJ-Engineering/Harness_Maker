@@ -1432,6 +1432,15 @@ textarea.pf__input {
   flex: 0 0 auto;
   width: auto;
 }
+.libdlg__qty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.libdlg__qty input.pf__input {
+  width: 64px;
+}
 .libdlg__body {
   display: grid;
   grid-template-columns: 260px 1fr;

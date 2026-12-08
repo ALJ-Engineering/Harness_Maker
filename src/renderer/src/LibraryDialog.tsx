@@ -41,7 +41,7 @@ export function LibraryDialog({
   library: PartsLibrary
   parts: PartImageLibrary
   onClose: () => void
-  onPlace: (part: LibraryPart) => void
+  onPlace: (part: LibraryPart, count: number) => void
 }): React.JSX.Element {
   const [view, setView] = useState<View>(
     state.mode === 'edit' ? { mode: 'edit', part: state.part, isNew: !!state.isNew } : { mode: 'browse' }
@@ -173,7 +173,7 @@ export function LibraryDialog({
                     onEdit={() => startEdit(selected, false)}
                     onDuplicate={() => startEdit({ ...selected, partNumber: '' }, true)}
                     onDelete={() => handleDelete(selected)}
-                    onPlace={() => onPlace(selected)}
+                    onPlace={(count) => onPlace(selected, count)}
                   />
                 ) : (
                   <p className="panel__hint">Select a part to see details.</p>
@@ -221,8 +221,11 @@ function LibraryPartDetail({
   onEdit: () => void
   onDuplicate: () => void
   onDelete: () => void
-  onPlace: () => void
+  onPlace: (count: number) => void
 }): React.JSX.Element {
+  const [count, setCount] = useState('1')
+  // Whole numbers 1–50; anything else places one.
+  const n = Math.min(50, Math.max(1, Math.floor(Number(count)) || 1))
   const image = parts.byStem[sanitisePartNumber(part.partNumber)]
   const canPlace = part.kind === 'connector' || part.kind === 'terminal' || part.kind === 'splice'
 
@@ -292,9 +295,22 @@ function LibraryPartDetail({
           Open datasheet
         </button>
         {canPlace && (
-          <button className="libdlg__place" onClick={onPlace}>
-            Place on board
-          </button>
+          <>
+            <label className="libdlg__qty">
+              Qty
+              <input
+                className="pf__input"
+                type="number"
+                min={1}
+                max={50}
+                value={count}
+                onChange={(e) => setCount(e.target.value)}
+              />
+            </label>
+            <button className="libdlg__place" onClick={() => onPlace(n)}>
+              Place on board
+            </button>
+          </>
         )}
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { dialog, ipcMain, BrowserWindow } from 'electron'
 import { readFile, writeFile } from 'fs/promises'
 import { dirname, join, basename, extname } from 'path'
+import { startupFileArg } from './startupFile'
 
 const FILTERS = [
   { name: 'Harness Document', extensions: ['harness.json', 'json'] },
@@ -23,6 +24,20 @@ export interface OpenResult {
  * filesystem directly — it asks main, which owns the native dialogs and fs.
  */
 export function registerFileHandlers(): void {
+  // The file named on the command line, handed to the renderer once: a reload
+  // must not reopen it over later work.
+  let startup = startupFileArg(process.argv, process.cwd())
+  ipcMain.handle('doc:startup', async (): Promise<OpenResult | { error: string } | null> => {
+    const path = startup
+    startup = null
+    if (!path) return null
+    try {
+      return { path, content: await readFile(path, 'utf-8') }
+    } catch (e) {
+      return { error: (e as Error).message }
+    }
+  })
+
   // Show open dialog, read the chosen file. Returns null if cancelled.
   ipcMain.handle('doc:open', async (event): Promise<OpenResult | null> => {
     const win = BrowserWindow.fromWebContents(event.sender) ?? undefined
