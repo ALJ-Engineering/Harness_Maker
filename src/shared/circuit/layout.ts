@@ -216,7 +216,7 @@ function layoutSheet(
   }
 
   const joints = railJoints(all, wires, rails)
-  for (const { rail, y } of rails) railTexts(all, scene, notes, number, rail, y, joints)
+  for (const r of rails) railTexts(all, scene, notes, { number, rails, wires, joints }, r)
   labels.onLines(wires.filter((w) => !w.arrow))
 
   const { tables, rows, texts } = tableBand(all, placed, links, notes)
@@ -262,10 +262,8 @@ function railTexts(
   all: Whole,
   scene: Scene,
   notes: Note[],
-  number: number,
-  rail: Rail,
-  y: number,
-  joints: Joint[]
+  { number, rails, wires, joints }: { number: number; rails: { rail: Rail; y: number }[]; wires: DrawnWire[]; joints: Joint[] },
+  { rail, y }: { rail: Rail; y: number }
 ): void {
   const of = `rail:${rail.id}`
   const [left, right] = [CELLS_X + 0.6, CELLS_X + COLS * COL_W - 0.6]
@@ -290,18 +288,35 @@ function railTexts(
   const past = ({ box }: PlacedText): number => box.x + box.w + gap
   const splice = (spliceId: Id): string => all.name({ type: 'splice', spliceId })
 
-  const name = put(along(rail.name, left, right, 'start'), `the name of rail ${rail.name}`)
-  let end = past(name)
-  const only = rail.spliceIds.length === 1 ? splice(rail.spliceIds[0]) : rail.name
-  if (only !== rail.name) {
-    // Behind a wire that only crosses the rail it would look like the name of a joint. Then it goes under the rail.
-    const beside = along(only, end, right, 'start', SMALL)
-    const { x, w, ...rest } = beside[0].box
-    const next = scene.free({ ...rest, x: x - gap + 0.2, w: w + gap - 0.2 }, of, false)
-    const under = below(only, SMALL, name.box.x, 'start')
-    const found = put([...(next ? beside.slice(0, 1) : []), under, ...beside], `the name of splice ${only} of rail ${rail.name}`)
-    if (found !== under) end = past(found)
+  // Beside a wire that only crosses the rail, a splice's name would look like the name of a joint. So the name
+  // of an only splice stays with the rail's, beside or under it, and the two move on until no such wire is near.
+  const only = rail.spliceIds.length === 1 ? splice(rail.spliceIds[0]) : null
+  const names = along(rail.name, left, right, 'start')
+  const crossing = wires.flatMap((w) => segmentsOf(w.points).flatMap(([a, b]) => ((a.y - y) * (b.y - y) < 0 ? [a.x] : [])))
+  const clear = (text: PlacedText): boolean => !crossing.some((x) => x > text.box.x - gap && x < past(text))
+  const places = (): PlacedText[][] => {
+    if (only === null) return []
+    if (only === rail.name) return names.map((name) => [name])
+    const beside = names.map((name) => [name, above(only, SMALL, past(name), 'start')])
+    const under = names.map((name) => [name, below(only, SMALL, name.box.x, 'start')])
+    const inTurn = beside.flatMap((pair, i) => [pair, under[i]])
+    // Under the lowest rail at the top are the labels of the wires: there only at the left end, or if nothing else is left.
+    const lowest = rails.filter((r) => r.rail.side === 'top').at(-1)?.rail === rail
+    return lowest ? [...inTurn.slice(0, 2), ...beside, ...under] : inTurn
   }
+  /** Two names in one line need the room between them as well. */
+  const fits = ([a, b = a]: PlacedText[]): boolean =>
+    clear(b) && scene.freeAll(b.box.y < y ? [{ ...a, box: { ...a.box, w: b.box.x + b.box.w - a.box.x } }] : [a, b])
+  let texts = places().find(fits)
+  if (texts) scene.addTexts(texts)
+  else {
+    texts = [put(names, `the name of rail ${rail.name}`)]
+    if (only !== null) {
+      const why = only === rail.name ? 'away from the wires that cross it' : 'so it is not on this sheet'
+      notes.push({ text: `No room for the name of splice ${only} of rail ${rail.name}, ${why}.`, refs: railRefs(rail) })
+    }
+  }
+  const end = past(texts.filter((t) => t.box.y < y).at(-1)!)
   const on = all.rails.flatMap((r, i) => (r.drawn.some((d) => d.rail.id === rail.id) ? [i + 1] : []))
   const before = on.filter((n) => n < number).at(-1)
   const after = on.find((n) => n > number)

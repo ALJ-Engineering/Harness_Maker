@@ -285,6 +285,34 @@ function hidden(sheet: SheetLayout, doc: HarnessDocument): string[] {
     })
 }
 
+/**
+ * The rails whose only splice is not named, or where it can be read as the joint of a wire that only
+ * crosses the rail: next to one, or with any wire between it and the rail's name. A note may say so instead.
+ */
+function strayNames(sheet: SheetLayout, doc: HarnessDocument): string[] {
+  return sheet.rails.flatMap(({ rail, y }) => {
+    if (rail.spliceIds.length !== 1) return []
+    const only = doc.splices.find((s) => s.id === rail.spliceIds[0])!.designator
+    const [name, ...rest] = sheet.texts.filter((t) => t.of === `rail:${rail.id}`)
+    const text = only === rail.name ? name : rest.find((t) => t.text === only)
+    const noted = sheet.crowded.some((c) => c.includes(`splice ${only} of rail ${rail.name}`))
+    if (noted) return text && text !== name ? [`${only} and a note that it is not there`] : []
+    if (!text) return [`${only} is missing`]
+    const wiresAt = (crosses: boolean, from: number, to: number): boolean =>
+      sheet.wires.flatMap((w) => segments(w.points)).some(([a, b]) => {
+        const side = (a.y - y) * (b.y - y)
+        return a.x === b.x && (crosses ? side < 0 : side <= 0) && a.x > from && a.x < to
+      })
+    // The name of a joint is 0.9 mm from its wire.
+    if (wiresAt(true, text.box.x - 1.2, text.box.x + text.box.w + 1.2)) return [`${only} is at a wire that crosses`]
+    if (text === name) return []
+    if (text.box.y > y) return text.box.x === name.box.x ? [] : [`${only} is not under ${rail.name}`]
+    const end = name.box.x + name.box.w
+    if (wiresAt(false, name.box.x, text.box.x)) return [`a wire is between ${rail.name} and ${only}`]
+    return text.box.x > end + 0.5 && text.box.x < end + 4 ? [] : [`${only} is far from ${rail.name}`]
+  })
+}
+
 const dotsOf = (sheet: SheetLayout): string[] => sheet.dots.map((d) => `${d.x},${d.y}`).sort()
 
 /** The names of the terminals in each place where several units have one, and the place. */
@@ -312,6 +340,7 @@ function expectTrue(result: CircuitResult, doc: HarnessDocument): void {
     expect(contacts(sheet, doc)).toEqual([])
     expect(onRails(sheet, doc)).toEqual([])
     expect(hidden(sheet, doc)).toEqual([])
+    expect(strayNames(sheet, doc)).toEqual([])
     const { dots, wrong } = joins(sheet, doc)
     expect(wrong).toEqual([])
     expect(dotsOf(sheet)).toEqual(dots)
@@ -740,6 +769,94 @@ describe('layoutCircuit on the generated fixture', () => {
     const plain = (r: CircuitResult): unknown =>
       r.sheets.map((s) => [s.wires.map((w) => w.points), s.dots, s.texts.map((t) => [t.text, t.box])])
     expect(plain(layoutCircuit(next, catalog))).toEqual(plain(result))
+  })
+})
+
+describe('layoutCircuit, the only splice of a rail', () => {
+  const poles = { in1: '1', in2: '3', in3: '5', out1: '2', out2: '4', out3: '6' }
+  const breaker = (name: string, column: number, row = 0): Device => ({
+    name,
+    positions: '1 2 3 4 5 6',
+    units: [{ key: 'main', symbol: 'breaker3', pins: poles }],
+    at: [['main', column, row]]
+  })
+  const columns = Array.from({ length: COLS }, (_, c) => c)
+  /** Three phases with a breaker in each of some columns, and +24 V under them. Rails as `[name, splice]`. */
+  const phases = (rails: [string, string][], at = [0, 1]): SheetLayout & { doc: HarnessDocument } => {
+    const { doc, catalog } = machine(
+      [...at.map((c) => breaker(`Q${c}`, c)), lamp('H1', 3, 2)],
+      [...at.flatMap((c) => ['1', '3', '5'].map((pin, i): [string, string] => [rails[i][1], `Q${c}:${pin}`])), [rails[3][1], 'H1:1']],
+      rails.map(([name, only]) => [name, 'top', only])
+    )
+    const result = layoutCircuit(doc, catalog)
+    expect(result.notDrawn).toEqual([])
+    return { ...result.sheets[0], doc }
+  }
+
+  it('stands with the name of its rail, and not at the wire of another phase', () => {
+    // The wire to L1 crosses L2 and L3 where the names of their splices would end.
+    for (const [a, b, c] of [['XD1-L1', 'XD1-L2', 'XD1-L3'], ['TB1-L1-A', 'TB1-L2-A', 'TB1-L3-A'], ['XL1', 'XL2', 'XL3']]) {
+      const sheet = phases([['L1', a], ['L2', b], ['L3', c], ['+24 V', 'XP1']])
+      expect(strayNames(sheet, sheet.doc)).toEqual([])
+      expect(collisions(sheet)).toEqual([])
+      expect(sheet.crowded).toEqual([])
+      expect(sheet.rails.map(({ rail }) => textsOf(sheet, `rail:${rail.id}`))).toEqual([['L1', a], ['L2', b], ['L3', c], ['+24 V', 'XP1']])
+    }
+  })
+
+  it('does so with names of every length, on four rails above and two below', () => {
+    const [name, only] = ['L', 'X'].map((letter) => (i: number, length: number) => `${i}${letter.repeat(length - 1)}`)
+    for (const long of [2, 3, 6, 8, 12, 24])
+      for (let length = 1; length <= 24; length++) {
+        const x = [1, 2, 3, 4, 5, 6].map((i) => only(i, long))
+        const { doc, catalog } = machine(
+          [breaker('Q1', 0), breaker('Q2', 1), lamp('H1', 3, 2), breaker('Q3', 0, 3)],
+          [
+            [x[0], 'Q1:1'], [x[1], 'Q1:3'], [x[2], 'Q1:5'], [x[0], 'Q2:1'], [x[1], 'Q2:3'], [x[2], 'Q2:5'], [x[3], 'H1:1'],
+            ['Q3:2', x[5]], ['Q3:4', x[4]], ['Q3:6', x[5]]
+          ],
+          x.map((splice, i) => [name(i + 1, length), i < 4 ? 'top' : 'bottom', splice])
+        )
+        const { sheets, notDrawn } = layoutCircuit(doc, catalog)
+        expect(notDrawn).toEqual([])
+        expect(sheets[0].rails).toHaveLength(6)
+        const what = `${long} and ${length}`
+        expect(strayNames(sheets[0], doc), what).toEqual([])
+        expect(collisions(sheets[0]), what).toEqual([])
+        expect(sheets[0].crowded, what).toEqual([])
+      }
+  })
+
+  it('keeps the name of a rail that is called like its splice away from them too', () => {
+    const sheet = phases([['XD1-L1', 'XD1-L1'], ['XD1-L2', 'XD1-L2'], ['XD1-L3', 'XD1-L3'], ['XP1', 'XP1']])
+    expect(strayNames(sheet, sheet.doc)).toEqual([])
+    expect(sheet.crowded).toEqual([])
+  })
+
+  it('may be at a wire that lands on it', () => {
+    const [name, only] = phases([['L1', 'XD1-1'], ['L2', 'XL2'], ['L3', 'XL3'], ['+24 V', 'XP1']]).texts.filter((t) => t.of === 'rail:rail-1')
+    expect(name.box.x).toBeLessThan(11)
+    expect(only.box.x + only.box.w).toBeGreaterThan(16.1)
+    expect(only.box.x + only.box.w).toBeLessThan(17.5)
+  })
+
+  it('goes under the lowest rail, where the labels of the wires are, if there is no other place', () => {
+    const sheet = phases([['L1', 'XL1'], ['L2', 'XL2'], ['L3', 'XL3'], ['+24 V', 'XD1-24V']], columns)
+    expect(strayNames(sheet, sheet.doc)).toEqual([])
+    const [name, only] = sheet.texts.filter((t) => t.of === 'rail:rail-4')
+    expect([name.text, only.text]).toEqual(['+24 V', 'XD1-24V'])
+    expect(only.box.y).toBeGreaterThan(TOP_RAIL_Y[3])
+    expect(only.box.x).toBe(name.box.x)
+  })
+
+  it('is left out, with a note, where a wire crosses in every place', () => {
+    const only = (i: number): string => `TB1-L${i}-`.padEnd(24, 'A')
+    const sheet = phases([['L1', only(1)], ['L2', only(2)], ['L3', only(3)], ['+24 V', 'XP1']], columns)
+    expect(strayNames(sheet, sheet.doc)).toEqual([])
+    expect(textsOf(sheet, 'rail:rail-2')).toEqual(['L2'])
+    expect(textsOf(sheet, 'rail:rail-3')).toEqual(['L3'])
+    const note = (i: number): string => `No room for the name of splice ${only(i)} of rail L${i}, so it is not on this sheet.`
+    expect(sheet.crowded).toEqual([note(2), note(3)])
   })
 })
 
