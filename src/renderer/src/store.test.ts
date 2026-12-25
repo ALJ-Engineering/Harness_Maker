@@ -2775,3 +2775,45 @@ describe('placing several library parts at once', () => {
     expect(useHarnessStore.getState().doc.freeTerminals).toHaveLength(0)
   })
 })
+
+describe('circuit layout follows deletions', () => {
+  beforeEach(() => {
+    resetEmpty()
+    s().applyEdit((d) => {
+      d.connectors.push({ id: 'c1', designator: 'EX-K1', cavities: [] })
+      d.splices.push({ id: 's1', designator: 'SP1', kind: 'clip' })
+      d.circuit = {
+        rails: [{ id: 'r1', name: '+24 V', side: 'top', spliceIds: ['s1'] }],
+        sheets: [{ id: 'sh1' }],
+        placements: [
+          { ownerId: 'c1', unit: 'coil', sheetId: 'sh1', column: 0, row: 0 },
+          { ownerId: 'c1', unit: 'c1', sheetId: 'sh1', column: 1, row: 0 }
+        ]
+      }
+    })
+  })
+
+  it("removing a connector removes its placements in the same undo step", () => {
+    const before = s().doc.circuit
+    const steps = s().past.length
+    s().removeElements({ bodyIds: ['c1'], wireIds: [] })
+    expect(s().doc.circuit!.placements).toEqual([])
+    expect(s().past.length).toBe(steps + 1)
+    s().undo()
+    expect(s().doc.circuit).toEqual(before)
+  })
+
+  it("removing a rail's last splice removes the rail", () => {
+    s().removeElements({ bodyIds: ['s1'], wireIds: [] })
+    expect(s().doc.circuit!.rails).toEqual([])
+    expect(s().doc.circuit!.sheets).toEqual([{ id: 'sh1' }])
+  })
+
+  it('an edit that does not touch the layout keeps the same object', () => {
+    const before = s().doc.circuit
+    s().applyEdit((d) => {
+      d.connectors[0].designator = 'EX-K2'
+    })
+    expect(s().doc.circuit).toBe(before)
+  })
+})

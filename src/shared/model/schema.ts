@@ -244,7 +244,12 @@ export interface ToleranceTable {
   bands: LengthToleranceBand[]
 }
 
+/** Which drawing a project produces (0.7.0). */
+export type DrawingType = 'formboard' | 'circuit'
+
 export interface DrawingConfig {
+  /** Absent = 'formboard'. */
+  type?: DrawingType
   units: 'mm' // fixed
   printScale: 1 // 1:1 — never "fit to page"
   /** Paper for the one 1:1 DRAWING page. Document pages (BOM, wiring, cutlist) are always A4 landscape. */
@@ -382,6 +387,39 @@ export interface Label {
   leader?: boolean // draw a leader line to the target
 }
 
+// ───────────────────────── PLC schematic layout ─────────────────────────
+//
+// Layout only (0.7.0): no wire, colour, terminal, symbol or net is stored —
+// references are always computed.
+
+/** Splices drawn as one horizontal line. It does not connect them; the wires do. */
+export interface Rail {
+  id: Id
+  name: string
+  side: 'top' | 'bottom'
+  spliceIds: Id[] // a splice belongs to one rail, and then has no placement
+}
+
+export interface CircuitSheet {
+  id: Id
+  title?: string
+}
+
+/** Where one unit of a device (or a splice, free terminal or shield) is drawn. */
+export interface UnitPlacement {
+  ownerId: Id // Connector | Splice | FreeTerminal | Cable
+  unit: string // library unit key; 'self' for splices and free terminals, 'shield:a' / 'shield:b'
+  sheetId: Id
+  column: number // 0..9
+  row: number // 0..4
+}
+
+export interface CircuitLayout {
+  rails: Rail[] // order = drawing order, top to bottom
+  sheets: CircuitSheet[] // order = sheet number, starting at 1
+  placements: UnitPlacement[]
+}
+
 // ─────────────────────────── Top-level document ─────────────────────────
 
 export interface HarnessDocument {
@@ -406,9 +444,12 @@ export interface HarnessDocument {
   sleeving: Sleeving[]
   twists: Twist[]
   labels: Label[]
+
+  // 4. PLC schematic layout; absent = nothing placed
+  circuit?: CircuitLayout
 }
 
-export const SCHEMA_VERSION = '0.6.5'
+export const SCHEMA_VERSION = '0.7.0'
 
 /** Plotter rolls: a fixed width per roll, document-chosen length (mm). */
 export const PLOTTER_ROLL_WIDTH_MM: Record<RollPaper, number> = { Plotter: 914, Plotter297: 297 }

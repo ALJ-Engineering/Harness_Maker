@@ -50,6 +50,7 @@ import { isIdentityView, normaliseView } from '@shared/print/picture'
 import { framedSheetOrigin } from '@shared/print/board'
 import { computeFormboard } from '@shared/model/formboard'
 import { textKeyOwners, TEXT_OFFSET_SNAP_MM } from '@shared/model/textOffsets'
+import { pruneCircuitLayout } from '@shared/model/circuitLayout'
 import { instantiateCable, instantiateConnector, instantiateFreeTerminal, instantiateSplice } from '@shared/parts/instantiate'
 import type { LibraryPart } from '@shared/parts/librarySchema'
 import type { PartCatalog } from '@shared/parts/catalog'
@@ -1113,6 +1114,7 @@ export const useHarnessStore = create<HarnessState>()(
         state.future = []
         recipe(state.doc)
         pruneTextOffsets(state.doc)
+        pruneCircuitLayout(state.doc as HarnessDocument)
         state.dirty = state.doc !== state.savedDoc
       })
     },

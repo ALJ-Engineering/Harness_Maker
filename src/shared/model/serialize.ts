@@ -17,6 +17,7 @@ import { DEFAULT_SHEET, PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, SCHEMA
 import { emptyDocument } from './document'
 import { backfillDesignators } from './designators'
 import { cleanTextOffsets } from './textOffsets'
+import { cleanCircuitLayout } from './circuitLayout'
 import { LABEL_FONT, estTextWidthMm, sortedCavities } from './anchors'
 import { bodyKey, endpointBodyId } from './endpoints'
 // One definition of "identity" for the loader, the store and the renderer.
@@ -610,6 +611,22 @@ export function parseDocumentWithNotes(text: string): ParsedDocument {
     const blocks = doc.drawing.blocks
     if (Object.keys(t.offsets).length) doc.drawing.blocks = { ...blocks, textOffsets: t.offsets }
     else if (blocks && Object.keys(blocks).length === 0) delete doc.drawing.blocks
+  }
+
+  // An unknown drawing type is removed, not rewritten: absent means formboard.
+  const type: unknown = doc.drawing.type
+  if (type !== undefined && type !== 'formboard' && type !== 'circuit') {
+    delete doc.drawing.type
+    migrated.push('unknown drawing.type — opened as formboard')
+  }
+
+  // The schematic layout names bodies, cables and splices, so it too is checked
+  // on the assembled document. Same rules as the store's prune.
+  if ('circuit' in obj) {
+    const c = cleanCircuitLayout(doc, obj.circuit)
+    if (c.dropped) migrated.push('invalid circuit layout entry dropped')
+    if (c.circuit) doc.circuit = c.circuit
+    else delete doc.circuit
   }
 
   return { doc, migrated }
