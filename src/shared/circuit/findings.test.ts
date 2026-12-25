@@ -190,6 +190,24 @@ describe('circuitFindings, one fault each', () => {
     circuit.units.push({ key: 'drive', symbol: 'box', top: ['A1'], bottom: ['A2'] })
     expect(lines(d).filter((l) => l.includes('contact-without-coil'))).toEqual([])
   })
+
+  it.each([
+    ['breaker1', 0],
+    ['breaker3', 0],
+    ['estop', 0],
+    ['pushbutton', 0],
+    // A lamp switches nothing.
+    ['lamp', 1]
+  ] as const)('circuit-contact-without-coil: a contact beside the symbol %s', (symbol, count) => {
+    const d = generated()
+    const poles = { in1: '1', in2: '3', in3: '5', out1: '2', out2: '4', out3: '6' }
+    circuitOf(d.parts, 'EX-CONTACTOR').units = [
+      { key: 'main', symbol, pins: symbol === 'breaker3' ? poles : { '1': '1', '2': '2' } },
+      { key: 'aux', symbol: 'no', pins: { '1': '13', '2': '14' } }
+    ]
+    expect(layout(d).units.get('conn-K1', 'main')?.symbol).toBe(symbol)
+    expect(lines(d).filter((l) => l.includes('contact-without-coil'))).toHaveLength(count)
+  })
 })
 
 describe('circuitFindings, a symbol that got wider', () => {
@@ -280,6 +298,41 @@ describe('circuitFindings, one line per problem', () => {
     // One line for each device with a symbol. H1 is a plain box with or without its record.
     expect(of('unknown-unit').map((l) => l.split(': ')[1])).toEqual(['Q1', 'K1', 'U1', 'M1', 'A1', 'S1', 'B1'])
     expect(new Set(said).size).toBe(said.length)
+  })
+
+  it('has each of three wires once when neither of its arrows has room', () => {
+    // All between the same two terminals, 2.5 mm apart: there is no way for a line, and no room for six arrows.
+    const part = newLibraryPart('connector', 'EX-BOX')
+    part.connector = {
+      cavities: [{ position: '1' }, { position: '2' }],
+      circuit: { units: [{ key: 'b', symbol: 'box', left: ['1', '2'] }] }
+    }
+    const doc = emptyDocument()
+    doc.drawing.type = 'circuit'
+    doc.connectors = [
+      {
+        id: 'conn-X1',
+        designator: 'X1',
+        housing: refOf(part),
+        cavities: ['1', '2'].map((position) => ({ id: `cav-${position}`, position, status: 'populated' }))
+      }
+    ]
+    doc.wires = ['w1', 'w2', 'w3'].map((id) => ({
+      id,
+      ends: [{ type: 'cavity', cavityId: 'cav-1' }, { type: 'cavity', cavityId: 'cav-2' }],
+      color: { base: 'BK' },
+      gauge: { value: 1.5, unit: 'mm2' }
+    }))
+    const catalog = new LibraryCatalog([part])
+    run(doc, planGenerate(doc, resolveUnits(doc, catalog)))
+    const result = layoutCircuit(doc, catalog)
+    const said = circuitFindings(doc, result).map((f) => `${f.message} ${f.refs.map((r) => r.id).join(' ')}`)
+    for (const text of ['No room for the arrow of wire X1:1 – X1:2.', 'No room for the label BK 1.5 mm² of wire X1:1 – X1:2.']) {
+      expect(result.sheets[0].crowded.filter((c) => c === text)).toHaveLength(6)
+      // The wires have the same name, and each is a finding of its own.
+      expect(said.filter((s) => s.includes(text))).toEqual(['w1', 'w2', 'w3'].map((id) => `Sheet 1: ${text} ${id}`))
+    }
+    expect(said).toEqual([...new Set(said)])
   })
 
   it('takes a layout that is already there', () => {

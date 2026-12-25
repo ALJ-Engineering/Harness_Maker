@@ -5,7 +5,9 @@ import { pruneCircuitLayout } from '../model/circuitLayout'
 import type { Rect } from '../print/sheet'
 import { LibraryCatalog } from '../parts/catalog'
 import { newLibraryPart, refOf, type LibraryCircuit } from '../parts/librarySchema'
+import type { Finding } from '../drc/types'
 import { planPlace, planUnplace, type CircuitEdit } from './edit'
+import { circuitFindings } from './findings'
 import { circuitFixture } from './fixture'
 import { planGenerate } from './generate'
 import { BOTTOM_RAIL_Y, CELLS_X, CELLS_Y, COL_W, COLS, FRAME, ROW_H, SHEET, TABLE_BAND, TOP_RAIL_Y } from './grid'
@@ -1237,11 +1239,28 @@ function crowd(seed: number, stacked = false): { doc: HarnessDocument; catalog: 
   ])
 }
 
+/** All that the sheets say is in the findings, and nothing is there twice. */
+function expectOneFindingEach(result: CircuitResult, doc: HarnessDocument): void {
+  const key = ({ ruleId, message, refs }: Omit<Finding, 'severity'>): string => JSON.stringify([ruleId, message, refs])
+  const found = circuitFindings(doc, result).map(key)
+  expect(found).toEqual([...new Set(found)])
+  const said = result.sheets.flatMap(({ number, notes }) =>
+    notes
+      .filter((n) => n.kind !== 'not-drawn')
+      .map(({ kind, text, refs }) =>
+        key({ ruleId: kind ? 'circuit-cell-conflict' : 'circuit-crowded', message: `Sheet ${number}: ${text}`, refs })
+      )
+  )
+  expect(said.length).toBeGreaterThan(0)
+  expect(said.filter((s) => !found.includes(s))).toEqual([])
+}
+
 describe('sheets with wires in every direction', () => {
   it.each([1, 2, 3, 4, 5, 6])('joins nothing that is apart, and names what does not fit (%i)', (seed) => {
     const { doc, catalog } = crowd(seed)
     const result = layoutCircuit(doc, catalog)
     expectSound(result, doc)
+    expectOneFindingEach(result, doc)
     for (const sheet of result.sheets) {
       const says = (what: string): boolean => sheet.crowded.some((c) => c.includes(what))
       const named = new Set(
@@ -1258,6 +1277,7 @@ describe('sheets with units on top of each other', () => {
     const { doc, catalog } = crowd(seed, true)
     const result = layoutCircuit(doc, catalog)
     expectTrue(result, doc)
+    expectOneFindingEach(result, doc)
     // Only the wires of shared places are missing, and enough others are there to say something.
     expect(result.notDrawn.map((n) => n.wireId)).toEqual(toSharedPlaces(result, doc))
     expect(result.notDrawn.length).toBeGreaterThan(30)

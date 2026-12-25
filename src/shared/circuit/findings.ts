@@ -6,7 +6,7 @@ import type { HarnessDocument, Id, Rail } from '../model/schema'
 import { bodyOf } from '../print/names'
 import { unitName } from './edit'
 import { circuitEmptyReason, type CircuitResult } from './layout'
-import { CONTACT_SYMBOLS } from './symbols/pins'
+import { CONTACT_SYMBOLS, OPERATED_SYMBOLS } from './symbols/pins'
 import { railRefs, unitRef } from './whole'
 
 /**
@@ -112,11 +112,15 @@ function unknownUnits(doc: HarnessDocument, { units }: CircuitResult): Finding[]
   })
 }
 
-/** What the sheets have to say, but for the wires that are not drawn: these are in `notDrawn`. */
+/**
+ * What the sheets have to say, but for the wires that are not drawn: these are in
+ * `notDrawn`. The two arrows of a wire can give the same note, which is one finding.
+ */
 function sheetNotes({ sheets }: CircuitResult, kind: 'conflict' | undefined, rule: string): Finding[] {
-  return sheets.flatMap(({ number, notes }) =>
-    notes.filter((n) => n.kind === kind).map((n) => finding(rule, 'warning', `Sheet ${number}: ${n.text}`, n.refs))
-  )
+  return sheets.flatMap(({ number, notes }) => {
+    const once = new Map(notes.filter((n) => n.kind === kind).map((n) => [JSON.stringify([n.text, n.refs]), n]))
+    return [...once.values()].map((n) => finding(rule, 'warning', `Sheet ${number}: ${n.text}`, n.refs))
+  })
 }
 
 /** The devices whose record has contacts, and nothing that switches them. */
@@ -124,8 +128,8 @@ function contactsWithoutCoil(doc: HarnessDocument, { units }: CircuitResult): Fi
   return doc.connectors.flatMap(({ id, designator, housing }) => {
     // `rest` is what the record left over.
     const symbols = units.list.filter((u) => u.ownerId === id && u.key !== 'rest').map((u) => u.symbol)
-    const isContact = (s: string): boolean => (CONTACT_SYMBOLS as readonly string[]).includes(s)
-    if (!symbols.some(isContact) || symbols.includes('coil') || symbols.includes('box')) return []
+    const has = (some: readonly string[]): boolean => symbols.some((s) => some.includes(s))
+    if (!has(CONTACT_SYMBOLS) || has(['coil', 'box', ...OPERATED_SYMBOLS])) return []
     const what = `${housing?.partNumber} has contacts but no coil or box, so the drawing cannot say what switches them`
     return [finding('contact-without-coil', 'warning', `${designator}: ${what}`, [{ kind: 'connector', id }])]
   })

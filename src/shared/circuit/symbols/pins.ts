@@ -53,3 +53,5 @@ export const SYMBOL_PINS: Record<Exclude<SymbolName, 'box'>, Record<string, Symb
 
 /** The symbols a coil switches. */
 export const CONTACT_SYMBOLS: readonly SymbolName[] = ['no', 'nc', 'changeover', 'contact3']
+/** These switch the contacts of their own part: they are operated by hand, or trip by themselves. */
+export const OPERATED_SYMBOLS: readonly SymbolName[] = ['breaker1', 'breaker3', 'estop', 'pushbutton']
