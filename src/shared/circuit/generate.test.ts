@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import type { HarnessDocument } from '../model/schema'
+import type { Endpoint, HarnessDocument } from '../model/schema'
+import { emptyDocument } from '../model/document'
 import { pruneCircuitLayout } from '../model/circuitLayout'
 import { LibraryCatalog } from '../parts/catalog'
+import { newLibraryPart, refOf } from '../parts/librarySchema'
 import { circuitFixture } from './fixture'
 import { planGenerate } from './generate'
-import { planPlace, planSheet, type CircuitEdit } from './edit'
+import { planPlace, planSheet, planUnplace, type CircuitEdit } from './edit'
 import { resolveUnits, type CircuitCatalog } from './units'
 import { classifyWires } from './wires'
 
@@ -82,6 +84,40 @@ const withoutRails = (): { doc: HarnessDocument; catalog: LibraryCatalog } => {
   return { doc, catalog }
 }
 
+/** A supply box, terminal 1 on top and 2 below. */
+function supplyBox() {
+  const part = newLibraryPart('connector', 'EX-PSU')
+  part.connector = {
+    cavities: [{ position: '1' }, { position: '2' }],
+    circuit: { units: [{ key: 'p', role: 'supply', symbol: 'box', top: ['1'], bottom: ['2'] }] }
+  }
+  return part
+}
+
+/** Adds devices (designator, part number) and wires (`X1`, `S1:14`) to a document. */
+function add(doc: HarnessDocument, devices: [string, string][], wires: [string, string][]): HarnessDocument {
+  const catalog = new LibraryCatalog([...circuitFixture().parts, supplyBox()])
+  const next = structuredClone(doc)
+  for (const [designator, partNumber] of devices) {
+    const part = catalog.part(partNumber)!
+    next.connectors.push({
+      id: designator,
+      designator,
+      housing: refOf(part),
+      cavities: part.connector!.cavities.map(({ position }) => ({
+        id: `${designator}:${position}`,
+        position,
+        status: 'populated'
+      }))
+    })
+  }
+  const end = (text: string): Endpoint =>
+    text.includes(':') ? { type: 'cavity', cavityId: text } : { type: 'splice', spliceId: text }
+  const style = circuitFixture().doc.wires[0]
+  for (const [a, b] of wires) next.wires.push({ ...style, id: `${a}-${b}`, ends: [end(a), end(b)] })
+  return next
+}
+
 describe('planGenerate', () => {
   it('lays the fixture out on four sheets, cell for cell', () => {
     const { doc, catalog } = circuitFixture()
@@ -146,7 +182,7 @@ describe('planGenerate', () => {
 
   it('keeps clear of a stored placement that does not resolve', () => {
     const { doc, catalog } = circuitFixture()
-    doc.circuit!.sheets = [{ id: 's1' }]
+    doc.circuit!.sheets = [{ id: 's1', title: 'Other' }]
     doc.circuit!.placements = [
       { ownerId: 'conn-Q1', unit: 'main', sheetId: 's1', column: 1, row: 0 },
       { ownerId: 'cable-CBL1', unit: 'shield:b', sheetId: 's1', column: 0, row: 3 }
@@ -246,6 +282,104 @@ describe('planGenerate', () => {
       return done.circuit!.sheets.find((s) => s.id === at)!.title
     }
     expect(['XJ1', ...leaves].map(title)).toEqual(Array(4).fill('Outputs A1'))
+  })
+
+  it('keeps a junction where it was started, outside inputs and outputs', () => {
+    const empty = emptyDocument()
+    empty.splices = ['XL', 'X1'].map((n) => ({ id: n, designator: n, kind: 'clip' as const }))
+    empty.circuit = { rails: [{ id: 'r', name: 'L', side: 'top', spliceIds: ['XL'] }], sheets: [], placements: [] }
+    const doc = add(
+      empty,
+      [['PS1', 'EX-PSU'], ['PS2', 'EX-PSU']],
+      [['XL', 'X1'], ['X1', 'PS1:1'], ['X1', 'PS2:1']]
+    )
+    const catalog = new LibraryCatalog([supplyBox()])
+    expect(cells(run(doc, generate(doc, catalog)), catalog)).toEqual({
+      'X1.self': '1.0 r0',
+      'PS1.p': '1.1 r0',
+      'PS2.p': '1.2 r0'
+    })
+  })
+
+  it('puts a junction after the channels in an input group', () => {
+    const empty = emptyDocument()
+    empty.splices = ['XL', 'X1'].map((n) => ({ id: n, designator: n, kind: 'clip' as const }))
+    empty.circuit = { rails: [{ id: 'r', name: 'L', side: 'top', spliceIds: ['XL'] }], sheets: [], placements: [] }
+    const doc = add(
+      empty,
+      [['A1', 'EX-PLC'], ['S1', 'EX-BUTTON']],
+      [['XL', 'X1'], ['X1', 'S1:14'], ['S1:14', 'A1:I1']]
+    )
+    const { catalog } = circuitFixture()
+    expect(cells(run(doc, generate(doc, catalog)), catalog)).toEqual({
+      'S1.b': '1.0 r0',
+      'A1.i1': '1.0 r1',
+      'X1.self': '1.1 r0'
+    })
+  })
+
+  it('stacks units through a wide one when it counts a sheet', () => {
+    const { doc, catalog } = circuitFixture()
+    doc.circuit!.sheets = [{ id: 's1' }]
+    // K1.coil is under the second column of U1.power, so it goes with supply:
+    // two units each, and supply comes first.
+    doc.circuit!.placements = (
+      [
+        ['conn-U1', 'power', 0, 0],
+        ['conn-K1', 'coil', 1, 1],
+        ['conn-K1', 'aux', 3, 0],
+        ['conn-U1', 'ctrl', 4, 0]
+      ] as const
+    ).map(([ownerId, unit, column, row]) => ({ ownerId, unit, sheetId: 's1', column, row }))
+    const done = run(doc, generate(doc, catalog))
+    expect(cells(done, catalog)['A1.supply']).toBe('1.2 r0')
+  })
+
+  it('counts a series circuit on a sheet for the group of its stack', () => {
+    const { catalog } = circuitFixture()
+    const first = add(
+      emptyDocument(),
+      [['A1', 'EX-PLC'], ['S1', 'EX-BUTTON'], ['S2', 'EX-BUTTON'], ['S3', 'EX-BUTTON']],
+      [['S1:14', 'S2:13'], ['S2:14', 'A1:I1'], ['S3:14', 'A1:I2']]
+    )
+    const done = run(first, generate(first, catalog))
+    const more = add(
+      done,
+      [['S4', 'EX-BUTTON'], ['R1', 'EX-BUTTON'], ['R2', 'EX-BUTTON']],
+      [['S4:14', 'A1:I3'], ['R1:14', 'R2:13']]
+    )
+    const after = run(more, generate(more, catalog))
+    expect(titles(after)).toEqual(['Inputs A1', 'Other'])
+    expect(cells(after, catalog)).toMatchObject({
+      'S4.b': '1.2 r0',
+      'A1.i3': '1.2 r1',
+      'R1.b': '2.0 r0',
+      'R2.b': '2.0 r1'
+    })
+  })
+
+  it('fills an emptied sheet of the group before adding one', () => {
+    const { doc, catalog } = circuitFixture()
+    let done = run(doc, generate(doc, catalog))
+    const sheets = done.circuit!.sheets
+    for (const what of [
+      { ownerId: 'conn-S1' },
+      { ownerId: 'conn-B1' },
+      { ownerId: 'conn-A1', unit: 'i1' },
+      { ownerId: 'conn-A1', unit: 'i2' }
+    ])
+      done = run(done, planUnplace(done, what))
+    const again = run(done, generate(done, catalog))
+    expect(again.circuit!.sheets).toEqual(sheets)
+    expect(cells(again, catalog)).toEqual(EXPECTED)
+  })
+
+  it('leaves an empty sheet with another title, or none, alone', () => {
+    const { doc, catalog } = circuitFixture()
+    doc.circuit!.sheets = [{ id: 'n', title: 'Notes' }, { id: 'u' }]
+    const done = run(doc, generate(doc, catalog))
+    expect(titles(done)).toEqual(['Notes', undefined, 'Supply', 'Inputs A1', 'Outputs A1', 'Other'])
+    expect(done.circuit!.placements.filter((p) => p.sheetId === 'n' || p.sheetId === 'u')).toEqual([])
   })
 
   it('starts a new sheet of the group when ten columns are full', () => {

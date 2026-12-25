@@ -148,16 +148,39 @@ function reachedGroup(
   return undefined
 }
 
-/** The sheet group of a path, or of one placed unit. */
+/** The sheet group of a path, or of a stack of placed units. */
 function groupOf(path: ResolvedUnit[], pathOf: Map<ResolvedUnit, ResolvedUnit[]>, links: Map<UnitPin, Link[]>): Group {
   const reached = path.every(isPoint) ? reachedGroup(path, pathOf, links, new Set()) : undefined
+  if (!reached) return roleGroup(path)
   // Channel order is the module's, so a path that only follows one goes last.
-  return reached ? { ...reached, index: Number.MAX_SAFE_INTEGER } : roleGroup(path)
+  // Other groups keep the order the paths were started in.
+  const channels = reached.role === 'input' || reached.role === 'output'
+  return channels ? { ...reached, index: Number.MAX_SAFE_INTEGER } : reached
+}
+
+/**
+ * A sheet's placed units in stacks: those that share a column, directly or
+ * through a wide unit, each stack from the top down.
+ */
+function stacks(here: UnitPlacement[], units: CircuitUnits): ResolvedUnit[][] {
+  const found: { unit: ResolvedUnit; column: number; row: number }[] = []
+  for (const { ownerId, unit: key, column, row } of here) {
+    const unit = units.get(ownerId, key)
+    if (unit) found.push({ unit, column, row })
+  }
+  const out: (typeof found)[] = []
+  let end = 0 // the first column right of the current stack
+  for (const p of found.sort((a, b) => a.column - b.column)) {
+    if (!out.length || p.column >= end) out.push([])
+    out[out.length - 1].push(p)
+    end = Math.max(end, p.column + p.unit.cols)
+  }
+  return out.map((stack) => stack.sort((a, b) => a.row - b.row || a.column - b.column).map((p) => p.unit))
 }
 
 interface Sheet {
   id: Id
-  group: Group | undefined // an empty sheet belongs to none
+  title: string | undefined // of the group it belongs to
   taken: Set<number> // columns with something in them
 }
 
@@ -213,15 +236,14 @@ export function planGenerate(doc: HarnessDocument, units: CircuitUnits): Circuit
     .sort((a, b) => byGroup(a.group, b.group) || a.group.index - b.group.index)
 
   // The sheets as they are: whose they are, and which columns are in use.
-  const sheets: Sheet[] = (doc.circuit?.sheets ?? []).map(({ id }) => {
+  const sheets: Sheet[] = (doc.circuit?.sheets ?? []).map(({ id, title }) => {
     const here = stored.filter((p) => p.sheetId === id)
+    // Each unit votes for the group of its stack.
     const count = new Map<string, { group: Group; units: number }>()
-    for (const p of here) {
-      const unit = units.get(p.ownerId, p.unit)
-      if (!unit) continue
-      const group = groupOf([unit], pathOf, links)
+    for (const stack of stacks(here, units)) {
+      const group = groupOf(stack, pathOf, links)
       const entry = count.get(group.title) ?? { group, units: 0 }
-      entry.units++
+      entry.units += stack.length
       count.set(group.title, entry)
     }
     const [most] = [...count.values()].sort((a, b) => b.units - a.units || byGroup(a.group, b.group))
@@ -229,7 +251,8 @@ export function planGenerate(doc: HarnessDocument, units: CircuitUnits): Circuit
     const taken = new Set(
       here.flatMap((p) => Array.from({ length: units.get(p.ownerId, p.unit)?.cols ?? 1 }, (_, i) => p.column + i))
     )
-    return { id, group: most?.group, taken }
+    // An empty sheet titled as a group is that group's, so it gets filled again.
+    return { id, title: here.length ? most?.group.title : title, taken }
   })
 
   const placements: UnitPlacement[] = []
@@ -242,9 +265,9 @@ export function planGenerate(doc: HarnessDocument, units: CircuitUnits): Circuit
       continue
     }
     const width = Math.max(...path.map((u) => u.cols))
-    let sheet = sheets.find((s) => s.group?.title === group.title && freeRun(s.taken, width) !== undefined)
+    let sheet = sheets.find((s) => s.title === group.title && freeRun(s.taken, width) !== undefined)
     if (!sheet) {
-      sheet = { id: newId(), group, taken: new Set() }
+      sheet = { id: newId(), title: group.title, taken: new Set() }
       sheets.push(sheet)
       added.push({ id: sheet.id, title: group.title })
     }
