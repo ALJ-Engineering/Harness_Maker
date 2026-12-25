@@ -502,6 +502,33 @@ describe('layoutCircuit on the generated fixture', () => {
     expect(textsOf(layoutCircuit(same, catalog).sheets[0], `rail:${rail('L1').id}`)).toEqual(['XL1'])
   })
 
+  it('names an only splice under its rail when a wire would come between the two names', () => {
+    // H1 is on +24 V, and its wire crosses the rail below at x = 30. A name behind it would look like that of a joint.
+    const texts = (name: string): PlacedText[] => {
+      const three = machine(
+        [lamp('H1', 0, 0), lamp('H2', 3, 0), lamp('H3', 6, 0)],
+        [['XP1', 'H1:1'], ['XV1', 'H2:1'], ['XQ1', 'H3:1']],
+        [['+24 V', 'top', 'XP1 XP2'], [name, 'top', 'XV1'], ['+5 V', 'top', 'XQ1']]
+      )
+      const [sheet] = layoutCircuit(three.doc, three.catalog).sheets
+      expect(sheet.rails).toHaveLength(3)
+      expect(collisions(sheet)).toEqual([])
+      expect(sheet.crowded).toEqual([])
+      expect(sheet.wires[0].points.every((p) => p.x === 30)).toBe(true)
+      return sheet.texts.filter((t) => t.of === 'rail:rail-2')
+    }
+    // Shorter and longer names, so that the wire is behind both names, between them, and in the second.
+    for (let length = 1; length <= 24; length++) {
+      const [name, splice] = texts('+'.repeat(length))
+      expect(splice.text).toBe('XV1')
+      const end = name.box.x + name.box.w
+      if (splice.box.y < TOP_RAIL_Y[1]) expect(end < 30 && splice.box.x + splice.box.w > 30, `${length}`).toBe(false)
+      else expect(splice.box.x).toBe(name.box.x)
+    }
+    expect(texts('+24 V switched')[1].box.y).toBeGreaterThan(TOP_RAIL_Y[1])
+    expect(texts('+24 V')[1].box.y).toBeLessThan(TOP_RAIL_Y[1])
+  })
+
   it('lists where the contacts of a coil are, and at each contact where the coil is', () => {
     expect(outputs.tables).toHaveLength(1)
     expect(outputs.tables[0]).toMatchObject({

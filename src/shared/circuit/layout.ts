@@ -257,7 +257,7 @@ function railJoints(all: Whole, wires: DrawnWire[], rails: { rail: Rail; y: numb
   })
 }
 
-/** A rail's name, the sheets before and after, and its splices: one beside the name, more at each joint. */
+/** A rail's name, the sheets before and after, and its splices: a single one with the name, more at each joint. */
 function railTexts(
   all: Whole,
   scene: Scene,
@@ -273,6 +273,8 @@ function railTexts(
     const [w, h] = [widthMm(text, size), thickness(1, size)]
     return textLine(flat({ x: anchor === 'end' ? x - w : x, y: y - 0.35 - h, w, h }, anchor), 0, text, size, of)
   }
+  const below = (text: string, size: number, x: number, anchor: Block['anchor']): PlacedText =>
+    textLine(flat({ x, y: y + 0.4, w: widthMm(text, size), h: thickness(1, size) }, anchor), 0, text, size, of)
   const put = (variants: PlacedText[], what: string, wire?: Wire): PlacedText => {
     const found = variants.find((t) => scene.freeAll([t]))
     if (!found) notes.push({ text: `No room for ${what}.`, refs: wire ? [wireRef(wire)] : railRefs(rail) })
@@ -284,33 +286,39 @@ function railTexts(
     const count = Math.floor((end - start) / step) + 1
     return Array.from({ length: count }, (_, i) => above(text, size, start + i * step, anchor))
   }
-  const past = ({ box }: PlacedText): number => box.x + box.w + 1.5
+  const gap = 1.5
+  const past = ({ box }: PlacedText): number => box.x + box.w + gap
   const splice = (spliceId: Id): string => all.name({ type: 'splice', spliceId })
 
-  let name = put(along(rail.name, left, right, 'start'), `the name of rail ${rail.name}`)
+  const name = put(along(rail.name, left, right, 'start'), `the name of rail ${rail.name}`)
+  let end = past(name)
   const only = rail.spliceIds.length === 1 ? splice(rail.spliceIds[0]) : rail.name
-  if (only !== rail.name)
-    name = put(along(only, past(name), right, 'start', SMALL), `the name of splice ${only} of rail ${rail.name}`)
+  if (only !== rail.name) {
+    // Behind a wire that only crosses the rail it would look like the name of a joint. Then it goes under the rail.
+    const beside = along(only, end, right, 'start', SMALL)
+    const { x, w, ...rest } = beside[0].box
+    const next = scene.free({ ...rest, x: x - gap + 0.2, w: w + gap - 0.2 }, of, false)
+    const under = below(only, SMALL, name.box.x, 'start')
+    const found = put([...(next ? beside.slice(0, 1) : []), under, ...beside], `the name of splice ${only} of rail ${rail.name}`)
+    if (found !== under) end = past(found)
+  }
   const on = all.rails.flatMap((r, i) => (r.drawn.some((d) => d.rail.id === rail.id) ? [i + 1] : []))
   const before = on.filter((n) => n < number).at(-1)
   const after = on.find((n) => n > number)
   if (before !== undefined)
-    put(along(`◂ ${before}.${COLS - 1}`, past(name), right, 'start'), `the sheet before on rail ${rail.name}`)
+    put(along(`◂ ${before}.${COLS - 1}`, end, right, 'start'), `the sheet before on rail ${rail.name}`)
   if (after !== undefined) put(along(`${after}.0 ▸`, right, left, 'end'), `the sheet after on rail ${rail.name}`)
 
   if (rail.spliceIds.length < 2) return
   for (const { wire, at, rail: other, spliceId } of joints) {
     if (other !== rail) continue
     const text = splice(spliceId)
-    const [w, h] = [widthMm(text, SMALL), thickness(1, SMALL)]
-    const below = (x: number, anchor: Block['anchor']): PlacedText =>
-      textLine(flat({ x, y: y + 0.4, w, h }, anchor), 0, text, SMALL, of)
     put(
       [
         above(text, SMALL, at.x + 0.9, 'start'),
         above(text, SMALL, at.x - 0.9, 'end'),
-        below(at.x + 0.9, 'start'),
-        below(at.x - 0.9 - w, 'end')
+        below(text, SMALL, at.x + 0.9, 'start'),
+        below(text, SMALL, at.x - 0.9 - widthMm(text, SMALL), 'end')
       ],
       `the name of splice ${text} where wire ${all.title(wire)} meets rail ${rail.name}`,
       wire
