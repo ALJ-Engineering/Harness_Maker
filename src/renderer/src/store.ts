@@ -51,6 +51,7 @@ import { framedSheetOrigin } from '@shared/print/board'
 import { computeFormboard } from '@shared/model/formboard'
 import { textKeyOwners, TEXT_OFFSET_SNAP_MM } from '@shared/model/textOffsets'
 import { pruneCircuitLayout } from '@shared/model/circuitLayout'
+import type { CircuitEdit } from '@shared/circuit/edit'
 import { instantiateCable, instantiateConnector, instantiateFreeTerminal, instantiateSplice } from '@shared/parts/instantiate'
 import type { LibraryPart } from '@shared/parts/librarySchema'
 import type { PartCatalog } from '@shared/parts/catalog'
@@ -198,6 +199,12 @@ export interface HarnessState {
   dismissLoadRepairs: () => void
 
   applyEdit: (recipe: (doc: Draft<HarnessDocument>) => void) => void
+
+  /**
+   * Run a PLC-schematic plan (`@shared/circuit`) on the current document, as ONE
+   * undoable edit. A refusal, or a plan with nothing to change, pushes no entry.
+   */
+  editCircuit: (plan: (doc: HarnessDocument) => CircuitEdit) => { error: string } | { summary: string }
 
   /**
    * Run several actions as ONE undoable edit, all or nothing (the MCP tools'
@@ -1117,6 +1124,13 @@ export const useHarnessStore = create<HarnessState>()(
         pruneCircuitLayout(state.doc as HarnessDocument)
         state.dirty = state.doc !== state.savedDoc
       })
+    },
+
+    editCircuit: (plan) => {
+      const edit = plan(get().doc)
+      if ('error' in edit) return { error: edit.error }
+      if (edit.apply) get().applyEdit(edit.apply)
+      return { summary: edit.summary }
     },
 
     batchEdit: (run) => {

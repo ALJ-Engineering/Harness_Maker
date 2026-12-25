@@ -8,7 +8,7 @@ import type { CircuitLayout, CircuitSheet, HarnessDocument, Id, Rail, UnitPlacem
 
 /** Cell grid of a sheet: columns 0..CELL_COLUMNS-1, rows 0..CELL_ROWS-1. */
 export const CELL_COLUMNS = 10
-const CELL_ROWS = 5
+export const CELL_ROWS = 5
 
 /** True if the document is drawn as a PLC schematic instead of a formboard. */
 export function isCircuit(doc: HarnessDocument): boolean {

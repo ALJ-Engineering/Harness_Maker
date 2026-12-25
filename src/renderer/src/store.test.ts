@@ -9,6 +9,10 @@ import { LibraryCatalog } from '@shared/parts/catalog'
 import { runDrc } from '@shared/drc'
 import { computeFormboard } from '@shared/model/formboard'
 import { framedSheetOrigin } from '@shared/print/board'
+import { circuitFixture } from '@shared/circuit/fixture'
+import { planSheet } from '@shared/circuit/edit'
+import { planGenerate } from '@shared/circuit/generate'
+import { resolveUnits } from '@shared/circuit/units'
 
 const s = () => useHarnessStore.getState()
 
@@ -2815,5 +2819,38 @@ describe('circuit layout follows deletions', () => {
       d.connectors[0].designator = 'EX-K2'
     })
     expect(s().doc.circuit).toBe(before)
+  })
+})
+
+describe('editCircuit', () => {
+  const generate = () => {
+    const { catalog } = circuitFixture()
+    return s().editCircuit((d) => planGenerate(d, resolveUnits(d, catalog)))
+  }
+
+  beforeEach(() => s().setDocument(circuitFixture().doc, '/tmp/test.harness.json', undefined, { pinSheetOrigin: false }))
+
+  it('runs one Generate as one undo step', () => {
+    const before = s().doc
+    expect(generate()).toEqual({ summary: 'Placed 16 units, 4 new sheets. Boxes: H1 (EX-LAMP).' })
+    expect(s().doc.circuit!.placements).toHaveLength(16)
+    expect(s().past).toHaveLength(1)
+    s().undo()
+    expect(s().doc).toBe(before)
+  })
+
+  it('adds no undo step when there is nothing to change', () => {
+    generate()
+    const done = s().doc
+    expect(generate()).toEqual({ summary: 'Nothing to place.' })
+    expect(s().doc).toBe(done)
+    expect(s().past).toHaveLength(1)
+  })
+
+  it('returns a refusal and changes nothing', () => {
+    const before = s().doc
+    expect(s().editCircuit((d) => planSheet(d, 1, { title: 'x' }))).toEqual({ error: 'There is no sheet 1.' })
+    expect(s().doc).toBe(before)
+    expect(s().past).toEqual([])
   })
 })

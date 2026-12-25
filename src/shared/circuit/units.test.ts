@@ -43,6 +43,13 @@ describe('circuitFixture', () => {
     expect(serializeDocument(parseDocument(text))).toBe(text)
   })
 
+  it('has every pin on a cavity and no leftover unit', () => {
+    const { doc, catalog } = circuitFixture()
+    const units = resolveUnits(doc, catalog)
+    expect(units.list.filter((u) => u.key === 'rest')).toEqual([])
+    expect(units.list.flatMap((u) => u.pins).filter((p) => p.endpoint === null)).toEqual([])
+  })
+
   it('has records the library accepts as they are', () => {
     for (const p of circuitFixture().parts) {
       const parsed = parseLibraryPart(serializeLibraryPart(p))
