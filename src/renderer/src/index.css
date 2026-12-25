@@ -1852,10 +1852,14 @@ textarea.pf__input {
   gap: 6px;
   align-items: center;
 }
-.pf-error {
+.pf-error,
+.pf-warning {
   color: var(--sev-error-text);
   font-size: 12px;
   margin: 4px 0;
+}
+.pf-warning {
+  color: var(--sev-warning-text);
 }
 
 /* ── Board furniture (formboard view) ──────────────────────────────────────

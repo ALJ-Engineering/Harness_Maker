@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, writeFile, readdir } from 'fs/promises'
+import { mkdtemp, readFile, rm, writeFile, readdir } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { SYMLINK_SKIP, trySymlink } from './testSymlink'
@@ -50,6 +50,37 @@ describe('parts', () => {
     const conn = { id: 'c', ...instantiateConnector(stored, 'X1', () => undefined, () => `id${++n}`) }
     await writePart(dir, partFromConnector(conn, stored)!)
     expect((await readPart(dir, '39-01/3045'))?.connector?.circuit).toEqual(relay.connector!.circuit)
+  })
+  it('refuses a circuit block that does not fit the cavities, and writes nothing', async () => {
+    const relay: LibraryPart = {
+      ...housing,
+      connector: {
+        cavities: ['A1', 'A2', '13', '14'].map((position) => ({ position })),
+        circuit: {
+          units: [
+            { key: 'coil', symbol: 'coil', pins: { '1': 'A1', '2': 'A2' } },
+            { key: 'no', symbol: 'no', pins: { '1': '13', '2': '14' } }
+          ]
+        }
+      }
+    }
+    await writePart(dir, relay)
+    const file = join(dir, 'parts', '39-01_3045.json')
+    const before = await readFile(file, 'utf-8')
+    // As "Save to library" gives it, from a harness that calls 13 another name.
+    let n = 0
+    const conn = { id: 'c', ...instantiateConnector(relay, 'K1', () => undefined, () => `id${++n}`) }
+    conn.cavities[2].position = '13NO'
+    await expect(writePart(dir, partFromConnector(conn, relay)!)).rejects.toThrow(
+      "Not saved, as the PLC schematic symbols of this part would no longer fit: circuit unit 'no': no cavity '13'. " +
+        'Each symbol needs its cavities, by the same names. To rename or remove one, edit the record in the parts library: there the symbols follow.'
+    )
+    expect(await readFile(file, 'utf-8')).toBe(before)
+    expect(await readdir(join(dir, 'parts'))).toEqual(['39-01_3045.json'])
+    // Nor is a new record written with less than it was given.
+    const bad = { ...relay, partNumber: 'EX-NEW', connector: { ...relay.connector!, circuit: { units: [{ key: 'no', symbol: 'nope' }] } } }
+    await expect(writePart(dir, bad as unknown as LibraryPart)).rejects.toThrow("unknown symbol 'nope'")
+    expect(await readdir(join(dir, 'parts'))).toEqual(['39-01_3045.json'])
   })
   it('overwriting the SAME part number at the same stem keeps working', async () => {
     await writePart(dir, housing)
