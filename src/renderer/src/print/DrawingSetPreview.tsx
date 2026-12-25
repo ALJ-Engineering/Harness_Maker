@@ -2,6 +2,7 @@ import React, { useMemo } from 'react'
 import type { HarnessDocument } from '@shared/model/schema'
 import type { PrintBranding } from '@shared/print/titleBlock'
 import type { PartImages } from '@shared/print/picture'
+import type { CircuitCatalog } from '@shared/circuit/units'
 import { buildDrawingSet } from '@shared/print/drawingSet'
 import { sheetMm } from '@shared/print/sheet'
 
@@ -12,7 +13,9 @@ export interface DrawingSetPreviewProps {
   branding?: PrintBranding
   /** Part photos keyed by part number (picture block on the drawing). */
   images?: PartImages
-  /** Which pages to show: the 1:1 drawing page, the A4 BOM/Wiring/Cutlist pages, or all. Default `all`. */
+  /** Parts library a PLC schematic takes its symbols from; without it every device is a plain box. */
+  catalog?: CircuitCatalog
+  /** Which pages to show: the drawing (the 1:1 page, or the PLC schematic), the A4 BOM/Wiring/Cutlist pages, or all. Default `all`. */
   pages?: 'all' | 'drawing' | 'documents'
   /** Page scale — `1` prints at true size, `0.5` shows an A4 page at half size. Default `0.5`. */
   scale?: number
@@ -21,7 +24,8 @@ export interface DrawingSetPreviewProps {
 /**
  * The exported PDF drawing set, on screen: every page the export would print,
  * built by the same pure `buildDrawingSet` the PDF pipeline uses (the 1:1
- * drawing page at the document's own fixed `drawing.sheet`, then the A4-landscape Bill of Materials, Wiring Table and
+ * drawing page at the document's own fixed `drawing.sheet`, or the A3 sheets of a
+ * PLC schematic, then the A4-landscape Bill of Materials, Wiring Table and
  * Cutlist pages). Each page is the real SVG at its true millimetre size, then
  * scaled as a whole — never re-laid out.
  */
@@ -29,12 +33,13 @@ export function DrawingSetPreview({
   doc,
   branding = {},
   images = {},
+  catalog,
   pages = 'all',
   scale = 0.5
 }: DrawingSetPreviewProps): React.JSX.Element {
   const set = useMemo(
-    () => buildDrawingSet(doc, sheetMm(doc.drawing.sheet), branding, images),
-    [doc, branding, images]
+    () => buildDrawingSet(doc, sheetMm(doc.drawing.sheet), branding, images, catalog),
+    [doc, branding, images, catalog]
   )
   const parts = pages === 'drawing' ? [set.parts[0]] : pages === 'documents' ? set.parts.slice(1) : set.parts
   return (

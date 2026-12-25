@@ -1,5 +1,11 @@
-import { describe, it, expect } from 'vitest'
-import { loadFromText, withDataUris, skippedPictureLine } from './fileOps'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { loadFromText, withDataUris, skippedPictureLine, useFileOps } from './fileOps'
+import { useHarnessStore } from './store'
+import { circuitFixture, generatedFixture } from '@shared/circuit/fixture'
+import { circuitEmptyReason } from '@shared/circuit/layout'
+import type { HarnessDocument } from '@shared/model/schema'
 import { serializeDocument } from '@shared/model/serialize'
 import { demoDocument } from '@shared/model/document'
 import { DocumentParseError } from '@shared/model/serialize'
@@ -79,5 +85,74 @@ describe('skippedPictureLine — the >5 MB export warning (I3)', () => {
     expect(['Exported:', '/tmp/x.pdf', skippedPictureLine([])].filter(Boolean).join('\n')).toBe(
       'Exported:\n/tmp/x.pdf'
     )
+  })
+})
+
+describe('exportPdf', () => {
+  /** What the hook gives a component. */
+  function fileOps(): ReturnType<typeof useFileOps> {
+    let ops: ReturnType<typeof useFileOps> | undefined
+    const Probe = (): null => {
+      ops = useFileOps()
+      return null
+    }
+    renderToStaticMarkup(createElement(Probe))
+    return ops!
+  }
+  const api = {
+    exportPdf: vi.fn((_: { parts: { html: string; widthMm: number; tileA4?: boolean }[]; defaultPath: string }) =>
+      Promise.resolve<string | null>('/x/m.pdf')
+    ),
+    partsImageDataUrl: vi.fn((_: string) => Promise.resolve<string | null>(null)),
+    libraryLogoDataUrl: vi.fn(() => Promise.resolve<string | null>(null))
+  }
+  const alert = vi.fn()
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal('window', { api, alert })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  const open = (doc: HarnessDocument): void => useHarnessStore.getState().setDocument(doc, '/x/m.harness.json')
+
+  const images = { 'EX-LAMP': { href: 'parts-image://img/EX-LAMP', pxW: 4, pxH: 3 } }
+  const roll = { paper: 'Plotter297', orientation: 'landscape', lengthMm: 1000 } as const
+
+  it('prints a PLC schematic with the symbols of the catalog, untiled and with no pictures', async () => {
+    const { doc, catalog } = generatedFixture()
+    doc.drawing.sheet = { ...roll }
+    doc.placements = [{ refId: 'conn-H1', pos: { x: 100, y: 100 } }]
+    open(doc)
+    await fileOps().exportPdf(images, { tileA4: true, catalog })
+
+    const [{ parts, defaultPath }] = api.exportPdf.mock.calls[0]
+    expect(parts.map((p) => p.widthMm)).toEqual([420, 297])
+    expect(parts[0].html.split('class="page"')).toHaveLength(5)
+    expect(defaultPath).toBe('m-drawing-set.pdf')
+    for (const p of parts) expect(p).not.toHaveProperty('tileA4')
+    expect(api.partsImageDataUrl).not.toHaveBeenCalled()
+    expect(alert.mock.calls).toEqual([['Exported:\n/x/m.pdf']])
+
+    // As a formboard, the same document shows the picture.
+    open({ ...doc, drawing: { ...doc.drawing, type: 'formboard' } })
+    await fileOps().exportPdf(images)
+    expect(api.partsImageDataUrl.mock.calls).toEqual([['EX-LAMP']])
+  })
+
+  it('refuses a schematic with nothing to draw before the save dialog', async () => {
+    const { doc, catalog } = circuitFixture()
+    open(doc)
+    await fileOps().exportPdf({}, { catalog })
+    expect(api.exportPdf).not.toHaveBeenCalled()
+    expect(alert.mock.calls).toEqual([[`PDF export failed:\n${circuitEmptyReason(doc)}`]])
+  })
+
+  it('still tiles a formboard on the 297 mm roll', async () => {
+    const doc = demoDocument()
+    doc.drawing.sheet = { ...roll }
+    open(doc)
+    await fileOps().exportPdf({}, { tileA4: true })
+    const [{ parts, defaultPath }] = api.exportPdf.mock.calls[0]
+    expect(parts.map((p) => p.tileA4)).toEqual([true, undefined])
+    expect(defaultPath).toBe('m-drawing-set-A4.pdf')
   })
 })

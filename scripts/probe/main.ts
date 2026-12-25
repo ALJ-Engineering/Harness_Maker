@@ -15,11 +15,17 @@
  * Wiring Table / Cutlist pages are always A4 landscape by design
  * (`DOCUMENT_PAGE_SHEET`), which is exactly what the mixed-page-size merge
  * needs to be proven against.
+ *
+ *   probe.cjs [--] <out.pdf> circuit [full | no-library | no-coil]
+ * exports the PLC schematic of the test fixture instead: as Generate lays it
+ * out, or the same layout without its library (plain boxes) or without K1's coil
+ * (wires that are not drawn).
  */
 import { app } from 'electron'
 import { writeFile } from 'fs/promises'
+import { generatedFixture } from '@shared/circuit/fixture'
 import { demoDocument } from '@shared/model/document'
-import { buildDrawingSet } from '@shared/print/drawingSet'
+import { buildDrawingSet, type DrawingSetOutput } from '@shared/print/drawingSet'
 import { pageSetToHtml } from '@shared/print/html'
 import type { PartImages } from '@shared/print/picture'
 import { sheetMm } from '@shared/print/sheet'
@@ -50,9 +56,27 @@ const FIXTURE_IMAGES: PartImages = {
   }
 }
 
-function parseArgs(argv: string[]): { out: string; sheet: SheetConfig } {
-  const [out, paper = 'A4', orientation = 'landscape'] = argv
-  if (!out) throw new Error('usage: probe.cjs <out.pdf> [paper] [orientation]')
+const VARIANTS = ['full', 'no-library', 'no-coil']
+
+function circuitSet(variant = 'full'): DrawingSetOutput {
+  if (!VARIANTS.includes(variant)) throw new Error(`unknown variant ${variant} (expected one of ${VARIANTS.join(', ')})`)
+  const { doc, catalog } = generatedFixture()
+  if (variant === 'no-coil') doc.circuit!.placements = doc.circuit!.placements.filter((p) => p.unit !== 'coil')
+  return buildDrawingSet(doc, sheetMm(doc.drawing.sheet), {}, {}, variant === 'no-library' ? undefined : catalog)
+}
+
+/** The demo document with exactly ONE picture block: its first connector gets a part number the fixture library has a photo for. */
+function formboardSet(sheet: SheetConfig): DrawingSetOutput {
+  const doc = demoDocument()
+  // The demo document carries no part numbers of its own.
+  doc.connectors[0].housing = { partNumber: FIXTURE_PART }
+  // No logo: the probe measures geometry, and a data-URI logo would only add
+  // megabytes to the HTML. `PrintBranding.logoDataUri` is optional; without
+  // it the logo cell is left empty.
+  return buildDrawingSet(doc, sheetMm(sheet), {}, FIXTURE_IMAGES)
+}
+
+function parseSheet(paper = 'A4', orientation = 'landscape'): SheetConfig {
   if (orientation !== 'portrait' && orientation !== 'landscape') {
     throw new Error(`unknown orientation ${orientation}`)
   }
@@ -65,12 +89,12 @@ function parseArgs(argv: string[]): { out: string; sheet: SheetConfig } {
     if (lengthMm > PLOTTER_MAX_LENGTH_MM) {
       console.warn(`plotter length ${lengthMm} mm is past PLOTTER_MAX_LENGTH_MM (${PLOTTER_MAX_LENGTH_MM})`)
     }
-    return { out, sheet: { paper: plot[1] as RollPaper, orientation, lengthMm } }
+    return { paper: plot[1] as RollPaper, orientation, lengthMm }
   }
   if (!PAPERS.includes(paper as PaperSize)) {
     throw new Error(`unknown paper ${paper} (expected one of ${PAPERS.join(', ')}, Plotter:<lengthMm>, Plotter297:<lengthMm>)`)
   }
-  return { out, sheet: { paper: paper as PaperSize, orientation } }
+  return { paper: paper as PaperSize, orientation }
 }
 
 // `renderPartToPdf` closes its hidden BrowserWindow between parts, and with no
@@ -83,17 +107,10 @@ app
   .whenReady()
   .then(async () => {
     const argv = process.argv.slice(2)
-    const { out, sheet } = parseArgs(argv[0] === '--' ? argv.slice(1) : argv)
-    const doc = demoDocument()
-    // Give the first connector a housing part number the fixture library has a
-    // photo for, so exactly ONE picture block is planned and printed. The demo
-    // document carries no part numbers of its own.
-    doc.connectors[0].housing = { partNumber: FIXTURE_PART }
-    const title = `${doc.drawing.titleBlock?.partNumber ?? 'Harness'} probe`
-    // No logo: the probe measures geometry, and a data-URI logo would only add
-    // megabytes to the HTML. `PrintBranding.logoDataUri` is optional; without
-    // it the logo cell is left empty.
-    const set = buildDrawingSet(doc, sheetMm(sheet), {}, FIXTURE_IMAGES)
+    const [out, paper, option] = argv[0] === '--' ? argv.slice(1) : argv
+    if (!out) throw new Error('usage: probe.cjs <out.pdf> [paper] [orientation]')
+    const set = paper === 'circuit' ? circuitSet(option) : formboardSet(parseSheet(paper, option))
+    const title = 'Harness probe'
     const htmls = set.parts.map((p) => pageSetToHtml(p, title))
     const pdf = await renderExportToPdf({
       parts: set.parts.map((p, i) => ({
@@ -111,10 +128,10 @@ app
     // if Chromium actually decoded and embedded the bytes.
     await writeFile(out.replace(/\.pdf$/, '-part0.html'), htmls[0])
     console.log(
-      `wrote ${out}: drawing sheet ${sheet.paper}${sheet.lengthMm ? ` ${sheet.lengthMm} mm` : ''} ` +
-        `${sheet.orientation} (${set.parts[0].sheet.wMm} × ${set.parts[0].sheet.hMm} mm), ` +
-        `1 drawing page + ${set.pageCount - 1} document pages = ${set.pageCount} pages` +
-        (set.warnings.length ? ` (warnings: ${set.warnings.join(', ')})` : '')
+      `wrote ${out}: ${set.type}, drawing sheet ${set.parts[0].sheet.wMm} × ${set.parts[0].sheet.hMm} mm, ` +
+        `${set.drawingPages} drawing page${set.drawingPages === 1 ? '' : 's'} + ` +
+        `${set.pageCount - set.drawingPages} document pages = ${set.pageCount} pages` +
+        [...set.notDrawn.map((w) => `not drawn: ${w}`), ...set.warnings].map((w) => `\n  ${w}`).join('')
     )
     app.exit(0)
   })

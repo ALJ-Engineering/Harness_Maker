@@ -2,15 +2,14 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
-import { circuitFixture } from '../circuit/fixture'
-import { planGenerate } from '../circuit/generate'
-import { layoutCircuit } from '../circuit/layout'
+import { circuitFixture, generatedFixture } from '../circuit/fixture'
+import { circuitEmptyReason, layoutCircuit } from '../circuit/layout'
 import { buildCircuitPages, circuitPageCount } from '../circuit/pages'
-import { resolveUnits } from '../circuit/units'
-import { buildDrawingSet, pictureInfoLine, warningsCentre } from './drawingSet'
+import { buildDrawingSet, missingSymbolsLine, pictureInfoLine, warningsCentre } from './drawingSet'
 import { pageSetToHtml } from './html'
 import { demoDocument } from '../model/document'
-import type { HarnessDocument } from '../model/schema'
+import type { DrawingType, HarnessDocument } from '../model/schema'
+import type { LibraryCatalog } from '../parts/catalog'
 import { planBoard } from './board'
 import { sheetMm } from './sheet'
 
@@ -115,6 +114,124 @@ describe('part pictures in the set', () => {
   })
 })
 
+describe('buildDrawingSet for a PLC schematic', () => {
+  const A4 = sheetMm({ paper: 'A4', orientation: 'landscape' })
+  const build = (doc: HarnessDocument, catalog?: LibraryCatalog) => buildDrawingSet(doc, A4, {}, {}, catalog)
+
+  it('part 0 = the A3 sheets, part 1 = the A4 documents, numbered on', () => {
+    const { doc, catalog } = generatedFixture()
+    const set = build(doc, catalog)
+    const [sheets, documents] = set.parts
+    expect(set.parts).toHaveLength(2)
+    expect(sheets.sheet).toEqual({ wMm: 420, hMm: 297 })
+    expect(sheets.pages.map((p) => p.section)).toEqual(Array(4).fill('PLC schematic'))
+    for (const p of sheets.pages) expect(p.svg).toContain('width="420mm" height="297mm" viewBox="0 0 420 297"')
+    expect(documents.sheet).toEqual({ wMm: 297, hMm: 210 })
+    expect([...new Set(documents.pages.map((p) => p.section))]).toEqual(['Bill of Materials', 'Wiring Table', 'Cutlist'])
+
+    expect(set.pageCount).toBe(4 + documents.pages.length)
+    sheets.pages.forEach((p, i) => expect(p.svg).toContain(`>sheet ${i + 1} of ${set.pageCount}<`))
+    documents.pages.forEach((p, i) => expect(p.svg).toContain(`Page ${i + 5} of ${set.pageCount}`))
+  })
+
+  it('has nothing to say about a finished schematic', () => {
+    const { doc, catalog } = generatedFixture()
+    expect(build(doc, catalog)).toMatchObject({
+      type: 'circuit',
+      drawingPages: 4,
+      warnings: [],
+      overlaps: [],
+      bodiesWithoutPicture: [],
+      notDrawn: [],
+      missingSymbols: [],
+      empty: null
+    })
+  })
+
+  it('draws with the symbols of the catalog, and hands out the layout it drew', () => {
+    const { doc, catalog } = generatedFixture()
+    const set = build(doc, catalog)
+    const layout = layoutCircuit(doc, catalog)
+    expect(set.parts[0].pages).toEqual(buildCircuitPages(doc, layout, {}, set.pageCount))
+    expect(set.circuit!.sheets).toEqual(layout.sheets)
+    expect(build(doc).parts[0].pages).not.toEqual(set.parts[0].pages)
+  })
+
+  it('ignores the sheet of the formboard and the part pictures', () => {
+    const { doc, catalog } = generatedFixture()
+    doc.drawing.sheet = { paper: 'Plotter297', orientation: 'landscape', lengthMm: 1000 }
+    const images = { 'EX-LAMP': { href: 'data:image/png;base64,AAAA', pxW: 4, pxH: 3 } }
+    const { circuit: _, ...set } = buildDrawingSet(doc, sheetMm(doc.drawing.sheet), {}, images, catalog)
+    expect(build(doc, catalog)).toMatchObject(set)
+  })
+
+  it('names the wires that are not drawn with the reason, and prints them on a page of their own', () => {
+    const { doc, catalog } = generatedFixture()
+    doc.circuit!.placements = doc.circuit!.placements.filter((p) => p.unit !== 'coil')
+    const set = build(doc, catalog)
+    expect(set.notDrawn).toEqual([
+      'A1:Q1 – K1:A1 (K1.coil has no place on a sheet)',
+      'K1:A2 – XM1 (K1.coil has no place on a sheet)'
+    ])
+    expect(set.drawingPages).toBe(5)
+    expect(set.parts[0].pages.map((p) => p.section)).toEqual([...Array<string>(4).fill('PLC schematic'), 'Not drawn'])
+    expect(set.parts[1].pages[0].svg).toContain(`Page 6 of ${set.pageCount}`)
+    // The other findings are its warnings; those about the wires would say the same again.
+    expect(set.warnings).toEqual(['K1.coil has wires, but no place on a sheet'])
+  })
+
+  it('names each part without a record once, and warns of what its boxes run into', () => {
+    const { doc, catalog } = generatedFixture()
+    doc.connectors.push({ ...structuredClone(doc.connectors[7]), id: 'conn-H2', designator: 'H2', cavities: [] })
+    const set = build(doc)
+    expect(set.missingSymbols).toEqual([
+      'EX-BREAKER',
+      'EX-CONTACTOR',
+      'EX-INVERTER',
+      'EX-MOTOR',
+      'EX-PLC',
+      'EX-BUTTON',
+      'EX-SENSOR',
+      'EX-LAMP'
+    ])
+    expect(set.warnings).toContain('Sheet 1: A1.device and Q1.device overlap.')
+    expect(set.warnings.filter((w) => w.includes('is not drawn'))).toEqual([])
+    expect(set.notDrawn.length).toBeGreaterThan(0)
+    expect(build(doc, catalog).missingSymbols).toEqual([])
+  })
+
+  it('has no page to draw before there is a layout, and says why', () => {
+    const { doc, catalog } = circuitFixture()
+    const set = build(doc, catalog)
+    expect(set.empty).toBe(circuitEmptyReason(doc))
+    expect(set.empty).toContain('No sheets yet')
+    expect(set.parts[0].pages).toEqual([])
+    expect(set.drawingPages).toBe(0)
+    expect(set.pageCount).toBe(set.parts[1].pages.length)
+    expect(set.parts[1].pages[0].svg).toContain(`Page 1 of ${set.pageCount}`)
+  })
+
+  it('draws the same file as a formboard, whether it has a schematic or not', () => {
+    const { doc, catalog } = generatedFixture()
+    const html = (type: DrawingType | undefined, circuit: boolean): string[] => {
+      const d = structuredClone(doc)
+      if (type) d.drawing.type = type
+      else delete d.drawing.type
+      if (!circuit) delete d.circuit
+      const set = build(d, catalog)
+      expect(set).toMatchObject({ type: 'formboard', drawingPages: 1, notDrawn: [], missingSymbols: [], empty: null })
+      expect(set.parts[0].pages.map((p) => p.section)).toEqual(['Drawing'])
+      expect(set.parts[0].sheet).toEqual(A4)
+      expect(set.parts[1].pages[0].svg).toContain(`Page 2 of ${set.pageCount}`)
+      expect('circuit' in set).toBe(false)
+      return set.parts.map((p) => pageSetToHtml(p, 'T'))
+    }
+    const plain = html(undefined, false)
+    expect(html(undefined, true)).toEqual(plain)
+    expect(html('formboard', true)).toEqual(plain)
+  })
+})
+
 /**
  * THE PRINT PATH MUST NOT CONTAIN A CSS THEME TOKEN.
  *
@@ -196,10 +313,7 @@ describe('no theme token reaches the print path', () => {
 
   it('no page of the PLC schematic contains a var(--token)', () => {
     // Without the coil the set also has a page of wires that are not drawn.
-    const { doc: circuit, catalog } = circuitFixture()
-    const edit = planGenerate(circuit, resolveUnits(circuit, catalog))
-    if ('error' in edit) throw new Error(edit.error)
-    edit.apply!(circuit)
+    const { doc: circuit, catalog } = generatedFixture()
     circuit.circuit!.placements = circuit.circuit!.placements.filter((p) => p.unit !== 'coil')
     const result = layoutCircuit(circuit, catalog)
     const pages = buildCircuitPages(circuit, result, { logoDataUri: 'data:image/png;base64,AAAA' }, circuitPageCount(result))
@@ -257,6 +371,13 @@ describe('pictureInfoLine', () => {
   it('counts the bodies without one, singular and plural', () => {
     expect(pictureInfoLine(1)).toBe('1 body has no picture')
     expect(pictureInfoLine(4)).toBe('4 bodies have no picture')
+  })
+})
+
+describe('missingSymbolsLine', () => {
+  it('names the parts, and says nothing without any', () => {
+    expect(missingSymbolsLine([])).toBeUndefined()
+    expect(missingSymbolsLine(['EX-LAMP', 'EX-PLC'])).toBe('No symbol for: EX-LAMP, EX-PLC')
   })
 })
 

@@ -1,8 +1,9 @@
 /**
  * Assembles the full printable drawing set. It is TWO page sets, not one:
  *
- *   part 0  the one 1:1 drawing page, at whatever paper the document's
- *           `drawing.sheet` asks for (`template.ts` / `board.ts`);
+ *   part 0  the drawing: for a formboard the one 1:1 page, at whatever paper
+ *           the document's `drawing.sheet` asks for (`template.ts` / `board.ts`),
+ *           for a PLC schematic its A3 sheets (`circuit/pages.ts`);
  *   part 1  the Bill of Materials, Wiring Table and Cutlist, always at
  *           `DOCUMENT_PAGE_SHEET` (A4 landscape), framed by the shared
  *           header/footer (`frame.ts`).
@@ -12,7 +13,7 @@
  * that takes, while the tables are reading matter that belongs on A4 whatever
  * the drawing needs. The main process renders one PDF per part and merges
  * them, so `Page N of M` has to run CONTINUOUSLY across the parts: the drawing
- * is page 1 and the document pages count on from it.
+ * comes first and the document pages count on from it.
  *
  * Two-pass build, as before: pass 1 paginates every table section against the
  * frame's `content` rect (which does not depend on the page numbers printed in
@@ -20,7 +21,12 @@
  * with the real `pageNo`/`pageCount` and `sectionIndex`/`sectionCount` now that
  * the total page count `M` is known.
  */
-import type { HarnessDocument, Id } from '../model/schema'
+import type { DrawingType, HarnessDocument, Id } from '../model/schema'
+import { circuitFindings } from '../circuit/findings'
+import { circuitEmptyReason, layoutCircuit, type CircuitResult } from '../circuit/layout'
+import { buildCircuitPages, circuitPageCount } from '../circuit/pages'
+import type { CircuitCatalog } from '../circuit/units'
+import { isCircuit } from '../model/circuitLayout'
 import { computeFormboard } from '../model/formboard'
 import { planBoard, type BoardPlan, type PartImages } from './board'
 import { renderPageFrame, wrapPage } from './frame'
@@ -100,38 +106,109 @@ export function pictureInfoLine(n: number): string | undefined {
   return n ? `${n} bod${n === 1 ? 'y has' : 'ies have'} no picture` : undefined
 }
 
+/** The parts a PLC schematic draws as plain boxes, in one line for the export UI. */
+export function missingSymbolsLine(partNumbers: string[]): string | undefined {
+  return partNumbers.length ? `No symbol for: ${partNumbers.join(', ')}` : undefined
+}
+
 /** The drawing set as the export path needs it: one `PageSet` per paper size. */
 export interface DrawingSetOutput {
-  /** `[ the 1:1 drawing page @ drawingSheet, document pages @ A4 landscape ]`. */
+  type: DrawingType
+  /** `[ the 1:1 drawing page @ drawingSheet, or the PLC schematic @ A3; document pages @ A4 landscape ]`. */
   parts: PageSet[]
   /** Total pages across all parts — the `M` in every page's `Page N of M`. */
   pageCount: number
-  /** `BoardPlan.warnings` and `.overlaps`, for the UI to show — never printed. */
+  /** Pages in part 0. */
+  drawingPages: number
+  /**
+   * For the UI to show — never printed. `BoardPlan.warnings` of a formboard; the
+   * findings of a PLC schematic, without those of the wires in `notDrawn`.
+   */
   warnings: string[]
+  /** `BoardPlan.overlaps`. */
   overlaps: BoardOverlap[]
   /** `BoardPlan.bodiesWithoutPicture` — drawn bodies with no part photo. */
   bodiesWithoutPicture: Id[]
+  /** The wires a PLC schematic does not draw: `A1:Q1 – K1:A1 (K1.coil has no place on a sheet)`. */
+  notDrawn: string[]
+  /** The part numbers a PLC schematic has no library record for, each once. */
+  missingSymbols: string[]
+  /** Why there is nothing to draw, and so nothing to export: part 0 has no pages. Else null. */
+  empty: string | null
+  /** The layout the pages of a PLC schematic show, so that `drawingFindings` need not compute it again. */
+  circuit?: CircuitResult
+}
+
+/** Part 0 before the pages of the set are counted, and what there is to say about it. */
+interface Drawing {
+  sheet: SheetMm
+  pages: number
+  render: (pageCount: number) => Page[]
+  about: Omit<DrawingSetOutput, 'parts' | 'pageCount' | 'drawingPages'>
+}
+
+function formboardDrawing(
+  doc: HarnessDocument,
+  sheet: SheetMm,
+  branding: PrintBranding,
+  images: PartImages
+): Drawing {
+  // The formboard layout is computed ONCE and handed to both the planner and
+  // the renderer, so the drawing cannot be drawn from a different layout than the
+  // one the block placement was solved against.
+  const layout = computeFormboard(doc)
+  const plan = planBoard(doc, sheet, layout, images)
+  const { warnings, overlaps, bodiesWithoutPicture } = plan
+  return {
+    sheet,
+    pages: 1,
+    render: (pageCount) => [renderBoardPage(doc, plan, branding, layout, { pageNoStart: 1, pageCount })],
+    about: { type: 'formboard', warnings, overlaps, bodiesWithoutPicture, notDrawn: [], missingSymbols: [], empty: null }
+  }
+}
+
+function circuitDrawing(doc: HarnessDocument, branding: PrintBranding, catalog?: CircuitCatalog): Drawing {
+  const circuit = layoutCircuit(doc, catalog)
+  const empty = circuitEmptyReason(doc)
+  return {
+    sheet: sheetMm({ paper: 'A3', orientation: 'landscape' }),
+    pages: empty === null ? circuitPageCount(circuit) : 0,
+    render: (pageCount) => (empty === null ? buildCircuitPages(doc, circuit, branding, pageCount) : []),
+    about: {
+      type: 'circuit',
+      warnings: circuitFindings(doc, circuit)
+        .filter((f) => f.ruleId !== 'circuit-wire-not-drawn')
+        .map((f) => f.message),
+      overlaps: [],
+      bodiesWithoutPicture: [],
+      notDrawn: circuit.notDrawn.map(({ from, to, reason }) => `${from} – ${to} (${reason})`),
+      missingSymbols: circuit.missingSymbols,
+      empty,
+      circuit
+    }
+  }
 }
 
 /**
- * Builds the complete drawing set: Drawing (one 1:1 page) → Bill of Materials →
- * Wiring Table → Cutlist, with consistent `Page N of M` / `<section> i of k`
- * numbering running across both parts.
+ * Builds the complete drawing set: the drawing → Bill of Materials → Wiring
+ * Table → Cutlist, with consistent `Page N of M` / `<section> i of k` numbering
+ * running across both parts. `drawing.type` decides what the drawing is, here
+ * and nowhere else: a PLC schematic takes its symbols from `catalog`, and uses
+ * neither `drawingSheet` nor `images`.
  */
 export function buildDrawingSet(
   doc: HarnessDocument,
   drawingSheet: SheetMm,
   branding: PrintBranding,
-  images: PartImages = {}
+  images: PartImages = {},
+  catalog?: CircuitCatalog
 ): DrawingSetOutput {
   const tb = doc.drawing.titleBlock
   const docSheet = sheetMm(DOCUMENT_PAGE_SHEET)
 
-  // The formboard layout is computed ONCE and handed to both the planner and
-  // the renderer, so the drawing cannot be drawn from a different layout than the
-  // one the block placement was solved against.
-  const layout = computeFormboard(doc)
-  const plan = planBoard(doc, drawingSheet, layout, images)
+  const drawing = isCircuit(doc)
+    ? circuitDrawing(doc, branding, catalog)
+    : formboardDrawing(doc, drawingSheet, branding, images)
 
   const sectionPlans: SectionPlan[] = [
     planSection('Bill of Materials', bomPageTable(doc), docSheet, tb, branding),
@@ -139,14 +216,11 @@ export function buildDrawingSet(
     planSection('Cutlist', cutlistTable(doc), docSheet, tb, branding)
   ]
 
-  const pageCount = 1 + sectionPlans.reduce((sum, s) => sum + s.chunks.length, 0)
-
-  // ── Part 0: the one 1:1 drawing page. ──
-  const drawing = renderBoardPage(doc, plan, branding, layout, { pageNoStart: 1, pageCount })
+  const pageCount = drawing.pages + sectionPlans.reduce((sum, s) => sum + s.chunks.length, 0)
 
   // ── Part 1: the table sections, in order, counting on from the drawing. ──
   const docs: Page[] = []
-  let pageNo = 2
+  let pageNo = drawing.pages + 1
   for (const { name, cols, chunks } of sectionPlans) {
     const sectionCount = chunks.length
     chunks.forEach((rows, i) => {
@@ -167,13 +241,12 @@ export function buildDrawingSet(
   }
 
   return {
+    ...drawing.about,
     parts: [
-      { sheet: drawingSheet, pages: [drawing] },
+      { sheet: drawing.sheet, pages: drawing.render(pageCount) },
       { sheet: docSheet, pages: docs }
     ],
     pageCount,
-    warnings: plan.warnings,
-    overlaps: plan.overlaps,
-    bodiesWithoutPicture: plan.bodiesWithoutPicture
+    drawingPages: drawing.pages
   }
 }

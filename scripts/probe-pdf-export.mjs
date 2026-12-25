@@ -23,6 +23,12 @@
  *                is, which is the mixed-size merge the probe exists to check.
  *   orientation  landscape (default) | portrait
  *
+ *         node scripts/probe-pdf-export.mjs [outDir] circuit [variant]
+ *   exports the PLC schematic of the test fixture instead. It has no pictures
+ *   and no scale bar: the check is that every page of the schematic is A3
+ *   landscape and every page after it A4 landscape. Exit 1 when one is not.
+ *   variant      full (default) | no-library | no-coil, see `probe/main.ts`
+ *
  * Every tool is started without a shell (esbuild through its JS API, Electron
  * by binary path), so the probe runs the same on Windows, where `npx` is a
  * `.cmd` that `execFileSync` cannot start.
@@ -43,8 +49,9 @@ const DEFAULT_OUT = join(repo, 'out', 'probe')
 
 const out = resolve(process.argv[2] ?? DEFAULT_OUT)
 const paper = process.argv[3] ?? 'A4'
-const orientation = process.argv[4] ?? 'landscape'
-const pdf = join(out, `demo-${paper.toLowerCase().replace(':', '-')}-${orientation}.pdf`)
+const circuit = paper === 'circuit'
+const option = process.argv[4] ?? (circuit ? 'full' : 'landscape')
+const pdf = join(out, circuit ? `circuit-${option}.pdf` : `demo-${paper.toLowerCase().replace(':', '-')}-${option}.pdf`)
 
 mkdirSync(out, { recursive: true })
 
@@ -67,7 +74,13 @@ await build({
 // output) when a URL-like argument such as `Plotter:1000` is followed by
 // another argument — its guard against protocol-handler argument injection.
 // Arguments after `--` are exempt; the probe drops the `--` itself.
-run(electron, [join(out, 'probe.cjs'), '--', pdf, paper, orientation])
+run(electron, [join(out, 'probe.cjs'), '--', pdf, paper, option])
+
+const part0 = readFileSync(pdf.replace(/\.pdf$/, '-part0.html'), 'utf8')
+if (circuit) {
+  checkSchematicPages(part0.split('class="page"').length - 1)
+  process.exit()
+}
 
 // The picture gate, cheap half: the probe gives its first connector a housing
 // part number the fixture library has a photo for, so part 0's markup must
@@ -75,7 +88,6 @@ run(electron, [join(out, 'probe.cjs'), '--', pdf, paper, orientation])
 // regression this catches:
 // the picture never reached the print path at all, which neither the page-size
 // nor the scale check can see.
-const part0 = readFileSync(pdf.replace(/\.pdf$/, '-part0.html'), 'utf8')
 console.log(`image tags: ${part0.split('<image ').length - 1}`)
 
 console.log(`\n--- pdfinfo (per-page MediaBox) ---`)
@@ -88,3 +100,20 @@ run('pdfimages', ['-list', pdf])
 
 console.log(`\n--- 1:1 scale check, page 1 ---`)
 run(process.execPath, [join(repo, 'scripts/check-pdf-scale.mjs'), pdf, '1'])
+
+/** The first `sheets` pages are A3 landscape and at least one more follows, all A4 landscape. Sets the exit code. */
+function checkSchematicPages(sheets) {
+  const info = execFileSync('pdfinfo', ['-f', '1', '-l', '9999', pdf], { encoding: 'utf8' })
+  const sizes = [...info.matchAll(/^Page +(\d+) size: +([\d.]+) x ([\d.]+) pts/gm)]
+  console.log(`\n--- page sizes: ${sheets} of the schematic, ${sizes.length - sheets} after it ---`)
+  let ok = sheets > 0 && sizes.length > sheets
+  for (const [, page, w, h] of sizes) {
+    const [name, wMm, hMm] = page <= sheets ? ['A3', 420, 297] : ['A4', 297, 210]
+    // Chromium rounds the page: an A3 one is 1191.12 pt wide, not 1190.55.
+    const fits = [[w, wMm], [h, hMm]].every(([pt, mm]) => Math.abs(pt - (mm / 25.4) * 72) < 1)
+    ok &&= fits
+    console.log(`page ${page}: ${w} x ${h} pt, ${fits ? '' : 'NOT '}${name} landscape`)
+  }
+  console.log(ok ? 'PASS' : 'FAIL')
+  process.exitCode = ok ? 0 : 1
+}

@@ -2,21 +2,26 @@ import { readFile, writeFile } from 'fs/promises'
 import { dirname, join, resolve } from 'path'
 import { parseDocumentWithNotes } from '../shared/model/serialize'
 import { reconcileDocument } from '../shared/model/reconcile'
-import { buildDrawingSet } from '../shared/print/drawingSet'
+import { isCircuit } from '../shared/model/circuitLayout'
+import { LibraryCatalog } from '../shared/parts/catalog'
+import { buildDrawingSet, missingSymbolsLine } from '../shared/print/drawingSet'
+import { drawingFindings } from '../shared/print/drawingFindings'
 import { pageSetToHtml } from '../shared/print/html'
-import { boardFindings } from '../shared/print/sheetFindings'
+import type { PartImages } from '../shared/print/picture'
 import { sheetMm } from '../shared/print/sheet'
 import {
   drawingSetFileName,
   exportBase,
   pdfTitle,
   skippedPictureLine,
+  tilesOnA4,
   usedPictureParts,
   withDataUris
 } from '../shared/print/exportSet'
 import { LIBRARY_SUBDIRS } from './settings'
 import { libraryPictures } from './libraryPictures'
 import { imageDataUrl } from './partsImages'
+import { listParts } from './partsLibrary'
 import { logoDataUrl } from './branding'
 import { renderExportToPdf } from './pdf'
 
@@ -28,14 +33,15 @@ export interface HeadlessExportResult {
   ok: true
   file: string
   pages: number
-  /** Readable lines: what the export had to leave out, then the board findings `check` lists. */
+  /** Readable lines: what the export had to leave out, then the findings about the drawing that `check` lists. */
   warnings: string[]
 }
 
 /**
  * Export one file. `settingsLibrary` is the app's configured library, used when
- * the request names none. Throws on an unreadable or non-harness input; a
- * missing library only means no pictures and no logo, as in the app.
+ * the request names none. Throws on an unreadable or non-harness input, and on a
+ * PLC schematic with nothing to draw; a missing library only means no pictures
+ * (or plain boxes for the symbols) and no logo, as in the app.
  */
 export async function runHeadlessExport(
   req: HeadlessExportRequest,
@@ -46,14 +52,24 @@ export async function runHeadlessExport(
   // Reconcile exactly as File ▸ Open does, so the PDF shows what the app would.
   const { doc } = reconcileDocument(onDisk)
 
-  const tileA4 = req.tileA4 && doc.drawing.sheet.paper === 'Plotter297'
+  const circuit = isCircuit(doc)
+  const tileA4 = tilesOnA4(doc, req.tileA4)
   const warnings: string[] = []
-  if (req.tileA4 && !tileA4) warnings.push('--tile-a4 applies to the 297 mm roll only; exported untiled')
+  if (req.tileA4 && !tileA4)
+    warnings.push(
+      circuit
+        ? '--tile-a4 does not apply to a PLC schematic; exported untiled'
+        : '--tile-a4 applies to the 297 mm roll only; exported untiled'
+    )
 
   const libDir = req.library === undefined ? settingsLibrary : req.library || undefined
-  let images = {}
-  let logo: string | null = null
-  if (libDir) {
+  let images: PartImages = {}
+  let catalog: LibraryCatalog | undefined
+  const logo = libDir ? await logoDataUrl(libDir) : null
+  if (libDir && circuit) {
+    // A schematic shows no part pictures, but takes its symbols from the records.
+    catalog = new LibraryCatalog((await listParts(libDir)).parts)
+  } else if (libDir) {
     const imageDir = join(libDir, LIBRARY_SUBDIRS.images)
     const planned = await libraryPictures(libDir, doc)
     const keys = usedPictureParts(doc, planned)
@@ -63,13 +79,19 @@ export async function runHeadlessExport(
     const skipped = skippedPictureLine(keys.filter((k) => !dataUrls[k]))
     if (skipped) warnings.push(skipped)
     images = withDataUris(planned, dataUrls)
-    logo = await logoDataUrl(libDir)
   } else {
-    warnings.push('no parts library: exported without part pictures, face views or logo')
+    warnings.push(
+      circuit
+        ? 'no parts library: exported with plain boxes and no logo'
+        : 'no parts library: exported without part pictures, face views or logo'
+    )
   }
 
-  const set = buildDrawingSet(doc, sheetMm(doc.drawing.sheet), { logoDataUri: logo ?? undefined }, images)
-  warnings.push(...boardFindings(set, doc).map((f) => f.message))
+  const set = buildDrawingSet(doc, sheetMm(doc.drawing.sheet), { logoDataUri: logo ?? undefined }, images, catalog)
+  if (set.empty !== null) throw new Error(set.empty)
+  warnings.push(...drawingFindings(doc, { images, circuit: set.circuit }).map((f) => f.message))
+  const noSymbol = missingSymbolsLine(set.missingSymbols)
+  if (noSymbol) warnings.push(noSymbol)
   const title = pdfTitle(doc, exportBase(input))
   const output = resolve(req.output ?? join(dirname(input), drawingSetFileName(input, tileA4)))
   const pdf = await renderExportToPdf({

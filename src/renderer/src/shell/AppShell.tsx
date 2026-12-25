@@ -3,9 +3,7 @@ import { runDrc } from '@shared/drc'
 import type { EntityRef, Finding } from '@shared/drc'
 import type { HarnessDocument } from '@shared/model/schema'
 import { bodyPartNumbers as bodyPicturePartNumbers } from '@shared/print/exportSet'
-import { outsideSheetLine, pictureInfoLine } from '@shared/print/drawingSet'
 import { drawingFindings } from '@shared/print/drawingFindings'
-import { OVERLAP_RULE } from '@shared/print/sheetFindings'
 import { useHarnessStore, type PaneView } from '../store'
 import { HarnessPane, type HarnessPaneHandle } from './HarnessPane'
 import { findingKey, formboardIds, resolveJumpTarget, revealSide, type FlowTarget } from './drcJump'
@@ -16,7 +14,7 @@ import { usePartsLibrary } from '../usePartsLibrary'
 import type { LibraryFaceView } from '@shared/parts/librarySchema'
 import { PropertiesPanel, type Selection } from '../panel/PropertiesPanel'
 import { DrcPanel } from '../panel/DrcPanel'
-import { ExportDialog, type ExportSummary } from '../ExportDialog'
+import { ExportDialog, exportSummary } from '../ExportDialog'
 import { LibraryDialog, type LibraryDlgState } from '../LibraryDialog'
 import { useTheme } from '../useTheme'
 import { runTool } from '../mcp/tools'
@@ -247,16 +245,13 @@ export function AppShell(): React.JSX.Element {
   // Built only while the dialog is open — building the drawing set is not free
   // on a large harness. Always the document's own sheet: there is no per-export
   // paper choice any more (the sheet is fixed on the formboard).
-  const exportSummary = useMemo((): ExportSummary | null => {
-    if (!exportDlg) return null
-    const o = buildExport(doc, parts.images, { logoDataUri: parts.logo ?? undefined })
-    return {
-      pages: o.pageCount,
-      warning: outsideSheetLine(o.warnings),
-      overlaps: printFindings.filter((f) => f.ruleId === OVERLAP_RULE),
-      info: pictureInfoLine(o.bodiesWithoutPicture.length)
-    }
-  }, [exportDlg, doc, parts.images, parts.logo, printFindings])
+  const toExport = useMemo(
+    () =>
+      exportDlg
+        ? exportSummary(buildExport(doc, parts.images, { logoDataUri: parts.logo ?? undefined }, drcCatalog), printFindings)
+        : null,
+    [exportDlg, doc, parts.images, parts.logo, drcCatalog, printFindings]
+  )
   // Dismissed findings stay hidden until Reset; ones that resolve (vanish from
   // `findings` on the next recompute) simply stop being shown — their stale key
   // in the set is harmless. `dismissedShown` counts only still-present ones.
@@ -588,10 +583,10 @@ export function AppShell(): React.JSX.Element {
           />
         )}
       </div>
-      {exportDlg && exportSummary && (
+      {toExport && (
         <ExportDialog
           sheet={doc.drawing.sheet}
-          summary={exportSummary}
+          summary={toExport}
           tileA4={tileA4}
           onTileA4Change={setTileA4}
           onClose={() => setExportDlg(false)}
@@ -601,7 +596,7 @@ export function AppShell(): React.JSX.Element {
           }}
           onExport={() => {
             setExportDlg(false)
-            void exportPdf(parts.images, { tileA4 })
+            void exportPdf(parts.images, { tileA4, catalog: drcCatalog })
           }}
         />
       )}

@@ -1434,6 +1434,29 @@ textarea.pf__input {
 .modal__link:hover {
   text-decoration: underline;
 }
+/* What is wrong with a PLC schematic. One scroll area for all of its lists, so
+   that they never push the buttons off a small window. */
+.modal__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 520px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.modal__scroll > * {
+  flex-shrink: 0;
+}
+.modal__lines {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.modal__lines li {
+  padding: 3px 0;
+}
 /* Informational note (n bodies have no picture) — not a warning, so it reads
    quieter than `.modal__warn` sitting right above it. */
 .modal__info {

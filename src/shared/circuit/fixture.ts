@@ -2,6 +2,8 @@ import type { Endpoint, Gauge, HarnessDocument, Id, Rail, Wire, WireColor } from
 import { emptyDocument } from '../model/document'
 import { LibraryCatalog } from '../parts/catalog'
 import { newLibraryPart, refOf, type LibraryCircuit, type LibraryPart } from '../parts/librarySchema'
+import { planGenerate } from './generate'
+import { resolveUnits } from './units'
 
 /**
  * The neutral machine every PLC-schematic test draws: three phases through a
@@ -209,4 +211,13 @@ export function circuitFixture(): { doc: HarnessDocument; parts: LibraryPart[]; 
     placements: []
   }
   return { doc, parts, catalog }
+}
+
+/** The same machine with the sheets and cells that Generate gives it. */
+export function generatedFixture(): ReturnType<typeof circuitFixture> {
+  const fixture = circuitFixture()
+  const edit = planGenerate(fixture.doc, resolveUnits(fixture.doc, fixture.catalog))
+  if ('error' in edit) throw new Error(edit.error)
+  edit.apply!(fixture.doc)
+  return fixture
 }
