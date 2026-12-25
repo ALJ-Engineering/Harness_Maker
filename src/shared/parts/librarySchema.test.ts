@@ -262,6 +262,30 @@ describe('connector circuit block (library 1.4.0)', () => {
     expect(circuitErrors(block, positions)).toEqual([message])
   })
 
+  it('reports a field that a unit does not have, and reads the rest of it', () => {
+    const takes = '(it takes top, bottom, left, right)'
+    const box = { key: 'u', symbol: 'box', top: ['21'] }
+    const cases: [object, object, string[]][] = [
+      [{ ...box, botom: ['22'] }, box, [`a box has no field 'botom' ${takes}`]],
+      [{ ...box, pins: { '1': '22' }, note: 'x' }, box, [`a box has no field 'pins' ${takes}`, `a box has no field 'note' ${takes}`]],
+      [{ ...coil, top: ['21'] }, coil, ["symbol 'coil' has no field 'top' (it takes pins)"]]
+    ]
+    for (const [given, kept, said] of cases) {
+      expect(parsed({ units: [given] })).toEqual({ units: [kept] })
+      const { key } = given as { key: string }
+      expect(circuitErrors({ units: [given] }, positions)).toEqual(said.map((s) => `circuit unit '${key}': ${s}`))
+    }
+    // The only side misspelt: the unit is gone, and both are said.
+    expect(circuitErrors({ units: [{ key: 'u', symbol: 'box', botom: ['22'] }] }, positions)).toEqual([
+      "circuit unit 'u': the box names no cavity",
+      `circuit unit 'u': a box has no field 'botom' ${takes}`
+    ])
+    // Of a symbol that is not known nothing more is.
+    expect(circuitErrors({ units: [{ key: 'u', symbol: 'widget', top: ['22'] }] }, positions)).toEqual([
+      "circuit unit 'u': unknown symbol 'widget'"
+    ])
+  })
+
   it('keeps the earlier of two units that share a cavity', () => {
     const first = { key: 'first', symbol: 'box', top: ['11'] }
     expect(parsed({ units: [first, c1] })).toEqual({ units: [first] })

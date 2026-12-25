@@ -317,6 +317,7 @@ describe('libraryPut with a circuit block', () => {
     ['a cavity used twice', { units: [coil, { ...c1, pins: { ...c1.pins, no: 'A1' } }] }, "circuit unit 'c1': cavity 'A1' is already used"],
     ['an unknown symbol', { units: [{ ...coil, symbol: 'widget' }] }, "circuit unit 'coil': unknown symbol 'widget'"],
     ['a box with no cavity', { units: [{ key: 'b', symbol: 'box' }] }, "circuit unit 'b': the box names no cavity"],
+    ['a misspelt side', { units: [{ key: 'b', symbol: 'box', top: ['A1'], botom: ['A2'] }] }, "circuit unit 'b': a box has no field 'botom' (it takes top, bottom, left, right)"],
     ['an unknown role', { role: 'nope', units: [coil] }, "circuit: unknown role 'nope'"],
     ['units that is not a list', { role: 'other', units: {} }, 'circuit: units is not a list']
   ])('refuses %s and writes nothing', async (_what, circuit, message) => {

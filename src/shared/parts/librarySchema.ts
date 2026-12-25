@@ -187,6 +187,16 @@ const BOX_SIDES = ['top', 'bottom', 'left', 'right'] as const
 
 const isRole = (v: unknown): v is CircuitRole => (CIRCUIT_ROLES as readonly unknown[]).includes(v)
 
+/** The fields that a unit with this symbol does not have, as errors. Every unit has a key, a role and a symbol. */
+function strayFields(u: Rec): string[] {
+  const box = u.symbol === 'box'
+  if (!box && !(typeof u.symbol === 'string' && Object.hasOwn(SYMBOL_PINS, u.symbol))) return []
+  const own: readonly string[] = box ? BOX_SIDES : ['pins']
+  return Object.keys(u)
+    .filter((field) => !['key', 'role', 'symbol', ...own].includes(field))
+    .map((field) => `${box ? 'a box' : `symbol '${u.symbol}'`} has no field '${field}' (it takes ${own.join(', ')})`)
+}
+
 /** A unit's symbol and its cavities: the unit without key and role, the cavities it names, what is wrong. */
 function readSymbol(u: Rec): { body: Rec; cavities: string[]; problems: string[] } {
   const body: Rec = { symbol: u.symbol }
@@ -259,8 +269,8 @@ function readCircuit(raw: unknown, positions: readonly string[]): { circuit?: Li
       own.add(cavity)
     }
 
-    errors.push(...problems.map((p) => `${at}: ${p}`))
-    // A bad role costs only the role.
+    // A field it does not have, or a bad role, costs only that.
+    errors.push(...[...problems, ...strayFields(u)].map((p) => `${at}: ${p}`))
     if (u.role !== undefined && !isRole(u.role)) errors.push(`${at}: unknown role '${String(u.role)}'`)
     if (!key || problems.length > 0) return
     // Only a kept unit claims its key and cavities, so of two that share, the earlier stays.
