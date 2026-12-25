@@ -56,7 +56,7 @@ import type { HarnessDocument, Id, ToleranceTable, Vec2 } from '../model/schema'
 import { DEFAULT_TOLERANCE_TITLE } from '../model/schema'
 import {
   computeFormboard,
-  lengthLabel,
+  segmentRunText,
   labelDisplayText,
   BODY_DOT_R,
   LABEL_FONT,
@@ -89,6 +89,7 @@ import type { PictureView } from '../model/schema'
 import { accessoryPartNumbers, primaryPartNumber } from '../model/bodyParts'
 import { TITLE_BLOCK_H, TITLE_BLOCK_W } from './titleBlock'
 import { estimateTextWidthMm } from './text'
+import { boardOverlaps, clipLine, type BoardOverlap } from './overlaps'
 
 /**
  * The picture block's own size constants and image types are DEFINED in
@@ -165,15 +166,9 @@ export interface BoardPlan {
   bodiesWithoutPicture: Id[]
   /** Model mm, `TITLE_BLOCK_W × TITLE_BLOCK_H`, in the bottom-right corner of `sheetRect`. */
   titleBlockRect: Rect
+  /** Every pair of things that print on top of each other, both named (see `overlaps.ts`). */
+  overlaps: BoardOverlap[]
   /**
-   * `table-overlap:<id>` — that table OR PICTURE prints on top of a body or
-   * another block. (The name predates picture blocks; the UI text says
-   * "block".)
-   * `table-over-wire:<id>` — that table or picture prints on top of a wire run
-   * or its gauge/length label.
-   * `title-block-over-content` — the title-block rect covers a body, a wire
-   * run/label or any block. Unpinned blocks dodge it, so in practice this is a
-   * pinned block, a body or a wire the user put there.
    * `outside-sheet:<kind>:<id>` — that item is not entirely inside `sheetRect`,
    * so it will be cut off the print. `kind` is `body` / `branch` (the dot's
    * position), `segment` (either end), `label` (its resolved position) or
@@ -181,7 +176,7 @@ export interface BoardPlan {
    * `kind` = `PlacedBlock.kind` (`pinout` / `picture` / `bom` / `tolerance`)
    * because a body's pinout table and its picture share the body id (BOM:
    * `block:bom:bom`, tolerances: `block:tolerance:tolerance`).
-   * All re-derived from the final geometry, so none of them can go stale.
+   * Like `overlaps`, derived from the final geometry, so it cannot go stale.
    */
   warnings: string[]
 }
@@ -277,36 +272,14 @@ interface WireObstacles {
   labels: Rect[]
 }
 
-/** Does the line intersect (or lie inside) the rect? Liang–Barsky parametric clip. */
+/** Does the line intersect (or lie inside) the rect? */
 function runHitsRect(l: RunLine, r: Rect): boolean {
-  const dx = l.x2 - l.x1
-  const dy = l.y2 - l.y1
-  const p = [-dx, dx, -dy, dy]
-  const q = [l.x1 - r.x, r.x + r.w - l.x1, l.y1 - r.y, r.y + r.h - l.y1]
-  let t0 = 0
-  let t1 = 1
-  for (let i = 0; i < 4; i++) {
-    if (p[i] === 0) {
-      // Parallel to this slab: outside it means no intersection at all.
-      if (q[i] < 0) return false
-    } else {
-      const t = q[i] / p[i]
-      if (p[i] < 0) {
-        if (t > t1) return false
-        if (t > t0) t0 = t
-      } else {
-        if (t < t0) return false
-        if (t < t1) t1 = t
-      }
-    }
-  }
-  return true
+  return clipLine({ x: l.x1, y: l.y1 }, { x: l.x2, y: l.y2 }, r) !== null
 }
 
 /**
  * Every wire run and run label in model mm. Mirrors what `renderDrawingGroup`
- * actually draws: a bundle segment is labelled with its wire count, a
- * single-wire segment with `lengthLabel(length)`, and the text sits with its
+ * actually draws: each segment is labelled with `segmentRunText`, and the text sits with its
  * baseline on the run's midpoint.
  */
 function wireObstacles(layout: FbLayout): WireObstacles {
@@ -319,6 +292,8 @@ function wireObstacles(layout: FbLayout): WireObstacles {
     runs.push({ x1: seg.a.x, y1: seg.a.y, x2: seg.b.x, y2: seg.b.y })
     const r = runText.get(textKey.length(seg.id)) ?? segmentLabelRect(seg)
     if (r) labels.push(r)
+    const second = runText.get(textKey.bundleLength(seg.id))
+    if (second) labels.push(second)
   }
   // A sleeve's callout is text beside the run, read with it like a run label;
   // so is a twist's lay length.
@@ -328,12 +303,11 @@ function wireObstacles(layout: FbLayout): WireObstacles {
 }
 
 /**
- * A run's label box (wire count on a bundle, `lengthLabel(length)` on a
- * single wire), centred over the run's midpoint with its baseline there; null
+ * A run's label box (`segmentRunText`), centred over the run's midpoint with its baseline there; null
  * when the run draws no label.
  */
 function segmentLabelRect(seg: FbSegment): Rect | null {
-  const text = seg.bundle ? String(seg.wireIds.length) : lengthLabel(seg.lengthMm)
+  const text = segmentRunText(seg)
   if (!text) return null
   const midX = (seg.a.x + seg.b.x) / 2
   const midY = (seg.a.y + seg.b.y) / 2
@@ -770,12 +744,8 @@ function planBom(
       { x: bounds.x + bounds.w - w, y: bounds.y, w, h }
     ]
     rect = [...below, ...corners].find(clear) ?? below[below.length - 1]
-    // If nothing is clear the block stays where it landed and is NOT warned
-    // about for overlaps: unlike a pinout table, the BOM block carries no
-    // positional meaning, so an overlap here is a cosmetic nuisance the user
-    // fixes by dragging it — not a wrong drawing. Only pinout tables get
-    // `table-overlap:` / `table-over-wire:`. Off the sheet it IS flagged
-    // (`outside-sheet:block:bom:bom`), since then it does not print at all.
+    // If nothing is clear the block stays where it landed, and `planBoard` flags
+    // what it covers like any other overlap.
   }
   return {
     kind: 'bom',
@@ -794,8 +764,7 @@ function planBom(
  * its right edge — where a drawing's general tolerances are looked for — then
  * beside the BOM block, then the sheet's free corners (top-right, top-left,
  * bottom-left); the first spot inside `bounds` and clear of every block, body
- * and wire wins, else the first. Like the BOM block it carries no positional
- * meaning, so it is only flagged when it leaves the sheet, never for an overlap.
+ * and wire wins, else the first (and `planBoard` flags what it covers).
  */
 function planTolerance(
   table: ToleranceTable,
@@ -911,24 +880,7 @@ export function planBoard(
 
   // ── Warnings, from the final geometry ─────────────────────────────────────
   const warnings: string[] = []
-  const bodies = bodyObstacles(layout)
-  const wires = wireObstacles(layout)
   const all = [...tables, ...pictures, bom, ...(tolerance ? [tolerance] : [])]
-  all.forEach((t, i) => {
-    // The BOM and tolerance blocks carry no positional meaning, so an overlap
-    // there is a cosmetic nuisance the user drags away, not a wrong drawing
-    // (see `planBom`). A table or a picture belongs to a specific body, so it is.
-    if (t.kind === 'bom' || t.kind === 'tolerance') return
-    const hitsBody = bodies.some((b) => collides(t.rect, b))
-    const hitsOther = all.some((o, j) => j !== i && collides(t.rect, o.rect))
-    if (hitsBody || hitsOther) warnings.push(`table-overlap:${t.id}`)
-    if (hitsWire(t.rect, wires)) warnings.push(`table-over-wire:${t.id}`)
-  })
-  const tbHits =
-    bodies.some((b) => collides(titleBlockRect, b)) ||
-    hitsWire(titleBlockRect, wires) ||
-    all.some((b) => collides(titleBlockRect, b.rect))
-  if (tbHits) warnings.push('title-block-over-content')
 
   // Everything that would be cut off the one printed sheet — by its drawn
   // EXTENT (dot + designator, run + its label, label text), not by an anchor
@@ -970,6 +922,7 @@ export function planBoard(
     pictures,
     bodiesWithoutPicture: without,
     titleBlockRect,
+    overlaps: boardOverlaps(doc, layout, all, titleBlockRect, sheetRect),
     warnings
   }
 }

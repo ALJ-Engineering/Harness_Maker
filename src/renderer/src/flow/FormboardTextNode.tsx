@@ -17,15 +17,15 @@ export function FormboardTextNode({ data, dragging }: NodeProps<Node<FormboardTe
   // A run's text keeps the old click-to-type: a click that did not move (a drag
   // also ends in a click) opens its edge's length editor.
   const down = useRef<{ x: number; y: number } | null>(null)
-  const isRun = data.key.startsWith('len:')
+  const isRun = /^b?len:/.test(data.key)
   const onClick = (e: React.MouseEvent): void => {
     const d = down.current
     if (!isRun || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) return
-    window.dispatchEvent(new CustomEvent(EDIT_LENGTH_EVENT, { detail: data.key.slice('len:'.length) }))
+    window.dispatchEvent(new CustomEvent(EDIT_LENGTH_EVENT, { detail: data.key.slice(data.key.indexOf(':') + 1) }))
   }
   return (
     <div
-      className={`node--fb-text${data.moved ? ' node--fb-text-moved' : ''}${dragging ? ' node--fb-text-dragging' : ''}`}
+      className={`node--fb-text${data.moved ? ' node--fb-text-moved' : ''}${dragging ? ' node--fb-text-dragging' : ''}${data.highlighted ? ' node--fb-text-hl' : ''}`}
       style={{ width: data.w, height: data.h }}
       title={
         (data.moved ? 'Moved — drag to move, right-click to reset' : 'Drag to move') +

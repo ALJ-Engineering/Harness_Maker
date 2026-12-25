@@ -1,33 +1,20 @@
 import type { EntityRef, Finding } from '../drc/types'
-import type { HarnessDocument, Id, RouteNode } from '../model/schema'
+import type { HarnessDocument } from '../model/schema'
+import type { BoardPlan } from './board'
+import type { BoardOverlap } from './overlaps'
+import { bodyOf, nameOf, segmentEnds } from './names'
 
-/** `ruleId` of every finding below. */
+/** `ruleId` of every finding about something the one printed sheet cuts off. */
 export const OUTSIDE_SHEET_RULE = 'outside-sheet'
+/** `ruleId` of every finding about two things printed on top of each other. */
+export const OVERLAP_RULE = 'overlap'
 
 const PREFIX = 'outside-sheet:'
-
-/** A placed body's display name and DRC ref kind, or null when no body has that id. */
-function bodyOf(doc: HarnessDocument, id: Id): { name: string; ref: EntityRef } | null {
-  const c = doc.connectors.find((x) => x.id === id)
-  if (c) return { name: c.designator, ref: { kind: 'connector', id } }
-  const t = doc.freeTerminals.find((x) => x.id === id)
-  if (t) return { name: t.designator, ref: { kind: 'freeTerminal', id } }
-  const s = doc.splices.find((x) => x.id === id)
-  if (s) return { name: s.designator, ref: { kind: 'splice', id } }
-  const cab = doc.cables.find((x) => x.id === id)
-  if (cab) return { name: cab.name, ref: { kind: 'cable', id } }
-  return null
-}
-
-const nameOf = (doc: HarnessDocument, id: Id): string => bodyOf(doc, id)?.name ?? id
-
-const nodeName = (doc: HarnessDocument, n: RouteNode): string =>
-  n.type === 'body' ? nameOf(doc, n.refId) : 'branch point'
 
 /**
  * `planBoard`'s `outside-sheet:` warnings as DRC findings — one `warning` per
  * item that would be cut off the one printed sheet (spec §1: flagged, not
- * accommodated). Every other plan warning is ignored here; an id that no
+ * accommodated). Anything else in the list is ignored; an id that no
  * longer resolves is named by the id itself rather than dropped, so a finding
  * never silently disappears.
  *
@@ -64,7 +51,7 @@ export function outsideSheetFindings(warnings: string[], doc: HarnessDocument): 
       case 'segment': {
         const seg = doc.segments.find((s) => s.id === id)
         add(
-          seg ? `Segment ${nodeName(doc, seg.from)}–${nodeName(doc, seg.to)}` : `Segment ${id}`,
+          seg ? `Segment ${segmentEnds(doc, seg)}` : `Segment ${id}`,
           [{ kind: 'segment', id }]
         )
         break
@@ -88,4 +75,26 @@ export function outsideSheetFindings(warnings: string[], doc: HarnessDocument): 
     }
   }
   return out
+}
+
+const capitalised = (s: string): string => s[0].toUpperCase() + s.slice(1)
+
+/** The plan's overlaps as DRC findings: one `warning` per pair, naming both, with where on the board it is. */
+export function overlapFindings(overlaps: BoardOverlap[]): Finding[] {
+  return overlaps.map(({ a, b, at }) => ({
+    ruleId: OVERLAP_RULE,
+    severity: 'warning',
+    message: `${capitalised(a.name)} overlaps ${b.name}`,
+    refs: [a.ref, b.ref],
+    at
+  }))
+}
+
+/**
+ * Everything a board plan has to say about how the drawing prints. The DRC
+ * panel, the export dialog, the headless export and the CLI all list exactly
+ * these.
+ */
+export function boardFindings(plan: Pick<BoardPlan, 'warnings' | 'overlaps'>, doc: HarnessDocument): Finding[] {
+  return [...outsideSheetFindings(plan.warnings, doc), ...overlapFindings(plan.overlaps)]
 }

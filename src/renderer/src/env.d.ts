@@ -56,6 +56,7 @@ interface LibraryListingDto {
 interface PreloadApi {
   platform: string
   openDocument: () => Promise<OpenResult | null>
+  openStartupDocument: () => Promise<OpenResult | { error: string } | null>
   openRecentDocument: (path: string) => Promise<OpenResult | { error: string }>
   addRecentFile: (path: string) => Promise<void>
   saveDocument: (path: string, content: string) => Promise<string>

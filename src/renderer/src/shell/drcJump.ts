@@ -1,5 +1,6 @@
-import type { EntityRef } from '@shared/drc'
+import type { EntityRef, Finding } from '@shared/drc'
 import type { HarnessDocument } from '@shared/model/schema'
+import { BLOCK_NODE_ID, TEXT_NODE_PREFIX } from '../flow/toFormboard'
 import type { PaneView } from '../store'
 
 /**
@@ -11,6 +12,8 @@ export interface FlowTarget {
   kind: 'node' | 'edge'
   id: string
 }
+
+const isBlockKind = (k: string): k is keyof typeof BLOCK_NODE_ID => k in BLOCK_NODE_ID
 
 /**
  * The element that stands for `ref` in ONE view, or null if that view draws no
@@ -25,6 +28,7 @@ export interface FlowTarget {
  * - cavity → the owning connector's node (cavities are handles, not nodes)
  * - wire → schematic: the edge id; formboard: null (there, edges are segments)
  * - segment → formboard: the edge id; schematic: null
+ * - block/text → a formboard node; the title block is part of the sheet node, so null
  * - cable/sleeving/twist → not nodes or edges in either view
  */
 export function refFlowTarget(
@@ -47,6 +51,14 @@ export function refFlowTarget(
       return viewMode === 'schematic' ? { kind: 'edge', id: ref.id } : null
     case 'segment':
       return viewMode === 'formboard' ? { kind: 'edge', id: ref.id } : null
+    case 'text':
+      return viewMode === 'formboard' ? { kind: 'node', id: `${TEXT_NODE_PREFIX}${ref.id}` } : null
+    case 'block': {
+      const colon = ref.id.indexOf(':')
+      const kind = colon < 0 ? ref.id : ref.id.slice(0, colon)
+      if (viewMode !== 'formboard' || !isBlockKind(kind)) return null
+      return { kind: 'node', id: BLOCK_NODE_ID[kind](ref.id.slice(colon + 1)) }
+    }
     default:
       return null
   }
@@ -72,4 +84,35 @@ export function resolveJumpTarget(
     if (t) return t
   }
   return null
+}
+
+/** Every formboard node and edge a finding is about, for highlighting them together. */
+export function formboardIds(doc: HarnessDocument, f: Finding): string[] {
+  return f.refs.flatMap((r) => refFlowTarget(doc, r, 'formboard')?.id ?? [])
+}
+
+/**
+ * Which pane shows a spot on the formboard: the focused one if it is a
+ * formboard, else the other visible one, else the focused one after switching
+ * its view.
+ */
+export function revealSide(
+  panes: { split: boolean; left: PaneView; right: PaneView },
+  active: 'left' | 'right'
+): { side: 'left' | 'right'; switchView: boolean } {
+  const other = active === 'left' ? 'right' : 'left'
+  if (panes[active] === 'formboard') return { side: active, switchView: false }
+  if (panes.split && panes[other] === 'formboard') return { side: other, switchView: false }
+  return { side: active, switchView: true }
+}
+
+/**
+ * Stable key for a finding across recomputes: its rule, what it refers to, and
+ * its message, so that several ref-less findings of one rule (the
+ * `repaired-on-load` notices) dismiss one at a time. A finding about a spot on
+ * the drawing is known by its two refs alone: its message quotes texts, and a
+ * length changes with every drag.
+ */
+export function findingKey(f: Finding): string {
+  return f.ruleId + '|' + f.refs.map((r) => r.kind + ':' + r.id).join(',') + '|' + (f.at ? '' : f.message)
 }

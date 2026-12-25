@@ -22,8 +22,9 @@
  */
 import type { HarnessDocument, Id } from '../model/schema'
 import { computeFormboard } from '../model/formboard'
-import { planBoard, type PartImages } from './board'
+import { planBoard, type BoardPlan, type PartImages } from './board'
 import { renderPageFrame, wrapPage } from './frame'
+import type { BoardOverlap } from './overlaps'
 import type { Page, PageSet } from './pageModel'
 import { DOCUMENT_PAGE_SHEET, sheetMm, type SheetMm } from './sheet'
 import { renderBoardPage } from './template'
@@ -71,31 +72,23 @@ function planSection(
   return { name, cols, chunks }
 }
 
+/** The export dialog's line for what the one sheet cuts off (`outside-sheet:<kind>:<id>`), every kind counted together. */
+export function outsideSheetLine(warnings: string[]): string | undefined {
+  const n = warnings.filter((w) => w.startsWith('outside-sheet:')).length
+  return n > 0 ? `⚠ ${n} item(s) outside the drawing sheet — choose a larger sheet or move them` : undefined
+}
+
 /**
- * The plan-warning message, for the canvas badge and the export UI. The two
- * per-block warnings are independent — one block can both overlap a neighbour
- * AND sit on a wire — so they are counted separately and joined into one line;
- * "block" rather than "pinout table" because the `table-*` warning ids are
- * raised for pictures and the BOM block too, not only for pinout tables;
- * a title block over content, and anything outside the drawing sheet
- * (`outside-sheet:<kind>:<id>`, every kind counted together), are further
- * unrelated faults with their own.
+ * The plan's warnings as one line, for the canvas badge.
  *
  * Nothing PRINTS this: the drawing page's info strip is two rows of captions
  * with no room for a warning band, and a warning belongs on screen where it can
- * be fixed anyway. It rides on `DrawingSetOutput.warnings` instead.
+ * be fixed anyway. What each one is, is in the findings (`boardFindings`).
  */
-export function warningsCentre(warnings: string[]): string | undefined {
-  const count = (prefix: string): number => warnings.filter((w) => w.startsWith(prefix)).length
-  const parts: string[] = []
-  const overlaps = count('table-overlap:')
-  if (overlaps > 0) parts.push(`⚠ ${overlaps} block(s) overlapping or too close`)
-  const overWire = count('table-over-wire:')
-  if (overWire > 0) parts.push(`⚠ ${overWire} block(s) over a wire`)
-  if (warnings.includes('title-block-over-content')) parts.push('⚠ title block covers drawing content')
-  const outside = count('outside-sheet:')
-  if (outside > 0) parts.push(`⚠ ${outside} item(s) outside the drawing sheet — choose a larger sheet or move them`)
-  return parts.length > 0 ? parts.join(' · ') : undefined
+export function warningsCentre(plan: Pick<BoardPlan, 'warnings' | 'overlaps'>): string | undefined {
+  const n = plan.overlaps.length
+  const parts = [n > 0 ? `⚠ ${n} overlap(s)` : undefined, outsideSheetLine(plan.warnings)]
+  return parts.filter(Boolean).join(' · ') || undefined
 }
 
 /**
@@ -113,8 +106,9 @@ export interface DrawingSetOutput {
   parts: PageSet[]
   /** Total pages across all parts — the `M` in every page's `Page N of M`. */
   pageCount: number
-  /** `BoardPlan.warnings`, for the UI to show — never printed. */
+  /** `BoardPlan.warnings` and `.overlaps`, for the UI to show — never printed. */
   warnings: string[]
+  overlaps: BoardOverlap[]
   /** `BoardPlan.bodiesWithoutPicture` — drawn bodies with no part photo. */
   bodiesWithoutPicture: Id[]
 }
@@ -179,6 +173,7 @@ export function buildDrawingSet(
     ],
     pageCount,
     warnings: plan.warnings,
+    overlaps: plan.overlaps,
     bodiesWithoutPicture: plan.bodiesWithoutPicture
   }
 }

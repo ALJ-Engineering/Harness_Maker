@@ -16,7 +16,7 @@ import type { FormboardSegmentEdgeData } from './FormboardSegmentEdge'
  * A board block's node id. The prefixes / reserved ids are never entity ids, so
  * a block drag cannot be mistaken for a placement move (`dragGesture.ts`).
  */
-const BLOCK_NODE_ID: Record<PlacedBlock['kind'], (id: string) => string> = {
+export const BLOCK_NODE_ID: Record<PlacedBlock['kind'], (id: string) => string> = {
   pinout: (id) => `tbl:${id}`,
   picture: (id) => `pic:${id}`,
   bom: () => '__bom',
@@ -194,7 +194,8 @@ export function documentToFormboard(
         y: plan.titleBlockRect.y - plan.contentOrigin.y,
         svg: renderTitleBlock(0, 0, doc.drawing.titleBlock, branding)
       },
-      warnings: plan.warnings
+      warnings: plan.warnings,
+      overlaps: plan.overlaps
     }
   })
 
@@ -283,7 +284,7 @@ export function documentToFormboard(
   // Each run's text box centre: the length editor and the rescale arrows sit there.
   const runText = new Map(
     layout.texts
-      .filter((t) => t.kind === 'length')
+      .filter((t) => t.key.startsWith('len:'))
       .map((t) => [t.key.slice('len:'.length), { x: t.box.x + t.box.w / 2, y: t.box.y + t.box.h / 2 }])
   )
   const edges: Edge[] = []

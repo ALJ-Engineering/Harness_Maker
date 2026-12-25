@@ -12,6 +12,7 @@ import { showDocument } from './show'
 import { libraryPut, libraryShow, librarySearch, formatHit } from './library'
 import { resolveMcpPort, runMcpBridge } from './mcpBridge'
 import { exportLauncher, runExport, thisCliFile } from './exportPdf'
+import { libraryPictures } from '../main/libraryPictures'
 
 export const USAGE = `harness - create and edit wire-harness files headlessly
 
@@ -214,7 +215,8 @@ const checkCmd: Command = async (args, io) => {
       return refuse(asJson(p), io, [`cannot open parts library ${libRef.dir}: ${(e as Error).message}`])
     }
   }
-  const result = { ...checkDocument(doc, lib), repairs: loaded.repairs, migrated: loaded.migrated, notes }
+  const images = lib ? await libraryPictures(lib.dir, doc) : {}
+  const result = { ...checkDocument(doc, lib, images), repairs: loaded.repairs, migrated: loaded.migrated, notes }
   io.out(asJson(p) ? JSON.stringify(result) : formatCheck(result))
   return 0
 }

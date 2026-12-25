@@ -31,6 +31,17 @@ const rec = (name: string, o: object) => {
   return f
 }
 
+/** Enough of a PNG for the library to size it. */
+function pngHeader(w: number, h: number): Buffer {
+  const b = Buffer.alloc(33)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b)
+  b.writeUInt32BE(13, 8)
+  b.write('IHDR', 12)
+  b.writeUInt32BE(w, 16)
+  b.writeUInt32BE(h, 20)
+  return b
+}
+
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'harness-main-'))
   out = []
@@ -79,6 +90,34 @@ describe('harness commands', () => {
     expect(r.incompleteParts).toEqual([])
     const unconn = r.findings.filter((f: { ruleId: string }) => f.ruleId === 'unconnected-populated-cavity')
     expect(unconn).toEqual([])
+  })
+
+  it('check names what prints on top of what, part pictures included', async () => {
+    const lib = await buildLibrary()
+    const png = join(tmp, 'photo.png')
+    writeFileSync(png, pngHeader(100, 100))
+    await run('library', 'put', join(tmp, 'hsg.json'), '--picture', png, '--library', lib)
+    const file = join(tmp, 'o.harness.json')
+    stdin = JSON.stringify([
+      { op: 'place', kind: 'connector', partNumber: 'HSG-2' },
+      { op: 'place', kind: 'connector', partNumber: 'HSG-2' },
+      { op: 'wire', from: 'X1:1', to: 'X2:1', partNumber: 'W-05', color: 'RD' }
+    ])
+    expect(await run('apply', file, '-', '--create', '--library', lib), err.join('')).toBe(0)
+    // As if the user had dragged X1's picture onto the middle of the wire.
+    const doc = JSON.parse(readFileSync(file, 'utf8'))
+    const [a, b] = doc.connectors.map((c: { id: string }) => doc.placements.find((p: { refId: string }) => p.refId === c.id))
+    a.pos = { x: 0, y: 0 }
+    b.pos = { x: 300, y: 0 }
+    doc.drawing.blocks = { picture: { [a.refId]: { x: 135, y: -15 } } }
+    writeFileSync(file, JSON.stringify(doc))
+    out = []
+    expect(await run('check', file, '--library', lib)).toBe(0)
+    expect(out.join('\n')).toContain('[overlap] Picture of X1 overlaps segment X1–X2')
+    // No library, no picture on the drawing: nothing to report.
+    out = []
+    expect(await run('check', file)).toBe(0)
+    expect(out.join('\n')).not.toContain('Picture of X1')
   })
 
   it('a file from new and from apply loads through the app\'s parse+reconcile path with no repair or migration notice', async () => {

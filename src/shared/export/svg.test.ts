@@ -584,12 +584,28 @@ describe('renderDrawingGroup — broken typed length prints red', () => {
     expect(labelsOf(svg)[0]).toContain('200 mm')
   })
 
-  it('a broken BUNDLE limb still prints only its wire count, never red', () => {
+  it('an unsleeved BUNDLE limb prints wire count and a separate length, red when broken', () => {
     const d = bundleWireDoc()
     d.segments[0].specifiedLengthMm = 250
     const fb = computeFormboard(d)
     expect(fb.segments[0].broken).toBe(true) // guard: the fixture really is broken
     const labels = labelsOf(renderDrawingGroup(fb))
+    expect(labels).toHaveLength(2)
+    expect(labels[0]).toMatch(/>2<\/text>$/)
+    expect(labels[0]).not.toContain('#d32f2f')
+    expect(labels[1]).toMatch(/>250 mm<\/text>$/)
+    expect(labels[1]).toContain('fill="#d32f2f"')
+  })
+
+  it('a sleeved BUNDLE limb prints only its wire count, never red', () => {
+    const d = bundleWireDoc()
+    d.segments[0].specifiedLengthMm = 250
+    const layout = computeFormboard({
+      ...d,
+      sleeving: [{ id: 's', target: { type: 'bundle', bundleId: 'b' },
+        span: { segmentIds: [d.segments[0].id] }, sleevingType: 'tape' }]
+    })
+    const labels = labelsOf(renderDrawingGroup(layout))
     expect(labels).toHaveLength(1)
     expect(labels[0]).toMatch(/>2<\/text>$/)
     expect(labels[0]).not.toContain('#d32f2f')

@@ -6,6 +6,11 @@ interface DrcPanelProps {
   onSelect: (ref: EntityRef) => void
   /** Resolves the first ref to a Flow id (or null if not selectable in current view). */
   resolve: (ref: EntityRef) => string | null
+  /**
+   * Show where on the formboard a finding is. Given this, a finding that has a
+   * spot (`Finding.at`) is always clickable, and calls it instead of `onSelect`.
+   */
+  onReveal?: (f: Finding) => void
   /** Hide a finding the user has handled/acknowledged. */
   onDismiss: (f: Finding) => void
   /** How many currently-present findings are hidden by dismissal. */
@@ -37,6 +42,7 @@ export function DrcPanel({
   findings,
   onSelect,
   resolve,
+  onReveal,
   onDismiss,
   dismissedCount,
   onReset,
@@ -79,7 +85,12 @@ export function DrcPanel({
           {findings.map((f, i) => {
             const firstRef = f.refs[0]
             const flowId = firstRef ? resolve(firstRef) : null
-            const clickable = flowId !== null && firstRef !== undefined
+            const onClick =
+              f.at && onReveal
+                ? () => onReveal(f)
+                : flowId !== null && firstRef !== undefined
+                  ? () => onSelect(firstRef)
+                  : undefined
             return (
               <li key={i} className={`drc__row drc__row--${f.severity}`}>
                 <div className="drc__head">
@@ -101,9 +112,9 @@ export function DrcPanel({
                 </div>
                 <div
                   className="drc__message"
-                  onClick={clickable ? () => onSelect(firstRef) : undefined}
-                  style={{ cursor: clickable ? 'pointer' : 'default', opacity: clickable ? 1 : 0.7 }}
-                  title={clickable ? `Select ${firstRef.id}` : undefined}
+                  onClick={onClick}
+                  style={{ cursor: onClick ? 'pointer' : 'default', opacity: onClick ? 1 : 0.7 }}
+                  title={onClick && (f.at ? 'Show on the formboard' : `Select ${firstRef?.id}`)}
                 >
                   {f.message}
                 </div>

@@ -3,14 +3,14 @@ import { runDrc } from '@shared/drc'
 import type { EntityRef, Finding } from '@shared/drc'
 import type { HarnessDocument } from '@shared/model/schema'
 import { bodyPartNumbers as bodyPicturePartNumbers } from '@shared/print/exportSet'
-import { pictureInfoLine, warningsCentre } from '@shared/print/drawingSet'
+import { outsideSheetLine, pictureInfoLine } from '@shared/print/drawingSet'
 import { planBoard } from '@shared/print/board'
 import { sheetMm } from '@shared/print/sheet'
-import { outsideSheetFindings } from '@shared/print/sheetFindings'
+import { boardFindings, OVERLAP_RULE } from '@shared/print/sheetFindings'
 import { computeFormboard } from '@shared/model/formboard'
 import { useHarnessStore, type PaneView } from '../store'
 import { HarnessPane, type HarnessPaneHandle } from './HarnessPane'
-import { resolveJumpTarget, type FlowTarget } from './drcJump'
+import { findingKey, formboardIds, resolveJumpTarget, revealSide, type FlowTarget } from './drcJump'
 import { crossViewIds } from './crossView'
 import { useFileOps, baseName, buildExport } from '../fileOps'
 import { usePartImages } from '../usePartImages'
@@ -28,15 +28,6 @@ import { BottomBar } from './chrome/BottomBar'
 
 /** Which of the (up to two) panes the user last pointed at. */
 type PaneSide = 'left' | 'right'
-
-/**
- * Stable key for a finding across recomputes (rule + its referenced entities,
- * + the message so that several ref-less findings of the same rule — e.g. the
- * `repaired-on-load` notices — dismiss one at a time rather than as a block).
- */
-function findingKey(f: Finding): string {
-  return f.ruleId + '|' + f.refs.map((r) => r.kind + ':' + r.id).join(',') + '|' + f.message
-}
 
 /** Flow node/edge ids to highlight for the selected treatment, in the given view. */
 function highlightIds(
@@ -120,7 +111,7 @@ export function AppShell(): React.JSX.Element {
   const setSplit = useHarnessStore((s) => s.setSplit)
   const refreshPartRefs = useHarnessStore((s) => s.refreshPartRefs)
 
-  const { open, openRecent, save, saveAs, newDoc, exportPdf, exportBom } = useFileOps()
+  const { open, openRecent, openStartup, save, saveAs, newDoc, exportPdf, exportBom } = useFileOps()
 
   // The UI theme. It reaches the CANVAS only by being threaded into the pane's
   // projection (see `HarnessPane`'s `flow` memo): React Flow repaints an edge on
@@ -207,13 +198,13 @@ export function AppShell(): React.JSX.Element {
   const parts = usePartImages(partNumbers, faceViews, photoWidths)
   const drcCatalog = library.catalog
 
-  // The board plan's warnings for the fixed sheet. The canvas plans the same
+  // The board plan, for what it has to say about how the drawing prints. The canvas plans the same
   // board inside each pane's projection memo, out of reach from here, so it is
   // planned once more — memoised on the document and the photo library, the two
   // things the plan depends on, so a selection click or a theme toggle does not
   // re-run it.
-  const boardWarnings = useMemo(
-    () => planBoard(doc, sheetMm(doc.drawing.sheet), computeFormboard(doc), parts.images).warnings,
+  const printFindings = useMemo(
+    () => boardFindings(planBoard(doc, sheetMm(doc.drawing.sheet), computeFormboard(doc), parts.images), doc),
     [doc, parts.images]
   )
 
@@ -244,10 +235,10 @@ export function AppShell(): React.JSX.Element {
       ),
       ...runDrc(doc, drcCatalog),
       // Anything the one printed sheet would cut off (spec §1: flagged, not
-      // accommodated) — one warning per body, branch point, segment, label or block.
-      ...outsideSheetFindings(boardWarnings, doc)
+      // accommodated), and anything printed on top of something else.
+      ...printFindings
     ],
-    [doc, drcCatalog, loadRepairs, loadMigrations, boardWarnings]
+    [doc, drcCatalog, loadRepairs, loadMigrations, printFindings]
   )
   const [showDrc, setShowDrc] = useState(false)
   const [exportDlg, setExportDlg] = useState(false)
@@ -262,10 +253,11 @@ export function AppShell(): React.JSX.Element {
     const o = buildExport(doc, parts.images, { logoDataUri: parts.logo ?? undefined })
     return {
       pages: o.pageCount,
-      warning: warningsCentre(o.warnings),
+      warning: outsideSheetLine(o.warnings),
+      overlaps: printFindings.filter((f) => f.ruleId === OVERLAP_RULE),
       info: pictureInfoLine(o.bodiesWithoutPicture.length)
     }
-  }, [exportDlg, doc, parts.images, parts.logo])
+  }, [exportDlg, doc, parts.images, parts.logo, printFindings])
   // Dismissed findings stay hidden until Reset; ones that resolve (vanish from
   // `findings` on the next recompute) simply stop being shown — their stale key
   // in the set is harmless. `dismissedShown` counts only still-present ones.
@@ -275,11 +267,21 @@ export function AppShell(): React.JSX.Element {
     [findings, dismissed]
   )
   const dismissedShown = findings.length - visibleFindings.length
-  const dismissFinding = useCallback(
-    (f: Finding) => setDismissed((prev) => new Set(prev).add(findingKey(f))),
-    []
-  )
+  // The finding shown on the formboard: a clicked overlap, marked where it is
+  // with both its things lit up. Held by KEY and looked up again in every
+  // recompute, so the mark follows a drag and goes away once the overlap does.
+  const [spotKey, setSpotKey] = useState<string | null>(null)
+  const dismissFinding = useCallback((f: Finding) => {
+    const key = findingKey(f)
+    setDismissed((prev) => new Set(prev).add(key))
+    setSpotKey((prev) => (prev === key ? null : prev))
+  }, [])
   const resetDismissed = useCallback(() => setDismissed(new Set()), [])
+
+  const spot = useMemo(
+    () => (spotKey === null ? null : (findings.find((f) => f.at && findingKey(f) === spotKey) ?? null)),
+    [findings, spotKey]
+  )
 
   // Treatment (sleeving/twist/label) selection — mutually exclusive with the
   // canvas selection below; managed entirely outside React Flow because
@@ -331,7 +333,11 @@ export function AppShell(): React.JSX.Element {
     [handlePaneSelection]
   )
 
-  const clearTreatmentSel = useCallback(() => setTreatmentSel(null), [])
+  // A click on empty canvas.
+  const clearMarks = useCallback(() => {
+    setTreatmentSel(null)
+    setSpotKey(null)
+  }, [])
 
   // The inspector's × — the one control the floating card adds. It clears BOTH
   // selections: the panes read the now-empty id set back on their next re-seed
@@ -359,12 +365,22 @@ export function AppShell(): React.JSX.Element {
   // coexist, so at most one half contributes. Memoised: a fresh Set on every
   // render would re-seed that pane's canvas.
   const highlightedLeft = useMemo(
-    () => new Set([...highlightIds(doc, treatmentSel, panes.left), ...crossViewIds(doc, selectedIds, panes.left)]),
-    [doc, treatmentSel, selectedIds, panes.left]
+    () =>
+      new Set([
+        ...highlightIds(doc, treatmentSel, panes.left),
+        ...crossViewIds(doc, selectedIds, panes.left),
+        ...(spot && panes.left === 'formboard' ? formboardIds(doc, spot) : [])
+      ]),
+    [doc, treatmentSel, selectedIds, panes.left, spot]
   )
   const highlightedRight = useMemo(
-    () => new Set([...highlightIds(doc, treatmentSel, panes.right), ...crossViewIds(doc, selectedIds, panes.right)]),
-    [doc, treatmentSel, selectedIds, panes.right]
+    () =>
+      new Set([
+        ...highlightIds(doc, treatmentSel, panes.right),
+        ...crossViewIds(doc, selectedIds, panes.right),
+        ...(spot && panes.right === 'formboard' ? formboardIds(doc, spot) : [])
+      ]),
+    [doc, treatmentSel, selectedIds, panes.right, spot]
   )
 
   // Route File/Edit-menu actions (and their accelerators) to the handlers.
@@ -393,6 +409,8 @@ export function AppShell(): React.JSX.Element {
 
   // File ▸ Open Recent ▸ <file>.
   useEffect(() => window.api.onOpenRecent((path) => void openRecent(path)), [openRecent])
+
+  useEffect(() => void openStartup(), [openStartup])
 
   // Keep the window title in sync with file name + dirty state.
   useEffect(() => {
@@ -441,9 +459,25 @@ export function AppShell(): React.JSX.Element {
       if (!t) return
       const next: Selection = { kind: t.kind, id: t.id }
       setPaneSelection((prev) => (sameSelection(prev, next) ? prev : next))
-      setTreatmentSel(null)
+      clearMarks()
     },
-    [jumpTarget]
+    [jumpTarget, clearMarks]
+  )
+
+  // Clicking a finding about a spot on the drawing shows the spot instead: it
+  // is about two things, of which a text or the title block cannot be selected.
+  // It always works, whatever is on screen: with no formboard visible, the
+  // focused pane becomes one.
+  const revealFinding = useCallback(
+    (f: Finding) => {
+      if (!f.at) return
+      const { side, switchView } = revealSide(panes, activeSide)
+      if (switchView) setPaneView(side, 'formboard')
+      clearSelection()
+      setSpotKey(findingKey(f))
+      ;(side === 'left' ? leftPaneRef : rightPaneRef).current?.reveal(f.at)
+    },
+    [panes, activeSide, setPaneView, clearSelection]
   )
 
   // The MCP server's document tools (`mcp/tools.ts`): main forwards an agent's
@@ -451,13 +485,14 @@ export function AppShell(): React.JSX.Element {
   // panes, so it reads that through a ref. The library is listed fresh per call:
   // a part an agent has just added with `library_put` must resolve without
   // waiting for `usePartsLibrary`'s re-list.
-  const mcpRef = useRef({ addDropPos, jumpTarget, handleDrcSelect })
-  mcpRef.current = { addDropPos, jumpTarget, handleDrcSelect }
+  const mcpRef = useRef({ addDropPos, jumpTarget, handleDrcSelect, images: parts.images })
+  mcpRef.current = { addDropPos, jumpTarget, handleDrcSelect, images: parts.images }
   useEffect(
     () =>
       window.api.onMcpCall((name, args) =>
         runTool(name, args, {
           library: listLibrary,
+          images: () => mcpRef.current.images,
           placeAt: () => mcpRef.current.addDropPos(),
           select: (ref) => {
             if (!mcpRef.current.jumpTarget(ref)) return false
@@ -492,7 +527,8 @@ export function AppShell(): React.JSX.Element {
             treatmentSelected={treatmentSel !== null}
             selectedIds={selectedIds}
             onSelectionChange={onLeftSelection}
-            onPaneClick={clearTreatmentSel}
+            onPaneClick={clearMarks}
+            spot={spot?.at}
             onFocus={focusLeft}
             focused={activeSide === 'left'}
           />
@@ -508,7 +544,8 @@ export function AppShell(): React.JSX.Element {
               treatmentSelected={treatmentSel !== null}
               selectedIds={selectedIds}
               onSelectionChange={onRightSelection}
-              onPaneClick={clearTreatmentSel}
+              onPaneClick={clearMarks}
+              spot={spot?.at}
               onFocus={focusRight}
               focused={activeSide === 'right'}
             />
@@ -542,6 +579,7 @@ export function AppShell(): React.JSX.Element {
           <DrcPanel
             findings={visibleFindings}
             onSelect={handleDrcSelect}
+            onReveal={revealFinding}
             resolve={resolveRefToFlowId}
             onDismiss={dismissFinding}
             dismissedCount={dismissedShown}
@@ -558,6 +596,10 @@ export function AppShell(): React.JSX.Element {
           tileA4={tileA4}
           onTileA4Change={setTileA4}
           onClose={() => setExportDlg(false)}
+          onReveal={(f) => {
+            setExportDlg(false)
+            revealFinding(f)
+          }}
           onExport={() => {
             setExportDlg(false)
             void exportPdf(parts.images, { tileA4 })
@@ -570,15 +612,15 @@ export function AppShell(): React.JSX.Element {
           library={library}
           parts={parts}
           onClose={() => setLibraryDlg(null)}
-          onPlace={(part) => {
+          onPlace={(part, count) => {
             const pos = addDropPos()
             const id =
               part.kind === 'connector'
-                ? addConnectorFromPart(pos, part, library.resolve)
+                ? addConnectorFromPart(pos, part, library.resolve, count)
                 : part.kind === 'terminal'
-                  ? addFreeTerminalFromPart(pos, part)
+                  ? addFreeTerminalFromPart(pos, part, count)
                   : part.kind === 'splice'
-                    ? addSpliceFromPart(pos, part)
+                    ? addSpliceFromPart(pos, part, count)
                     : null
             if (id) activePane()?.selectById(id)
             setLibraryDlg(null)

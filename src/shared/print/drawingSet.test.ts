@@ -5,6 +5,8 @@ import { describe, it, expect } from 'vitest'
 import { buildDrawingSet, pictureInfoLine, warningsCentre } from './drawingSet'
 import { pageSetToHtml } from './html'
 import { demoDocument } from '../model/document'
+import type { HarnessDocument } from '../model/schema'
+import { planBoard } from './board'
 import { sheetMm } from './sheet'
 
 describe('buildDrawingSet', () => {
@@ -235,38 +237,49 @@ describe('pictureInfoLine', () => {
 })
 
 describe('warningsCentre', () => {
+  const overlap = planBoard(overlapping(), sheetMm(overlapping().drawing.sheet)).overlaps[0]
+
   it('says nothing when the plan is clean', () => {
-    expect(warningsCentre([])).toBeUndefined()
+    expect(warningsCentre({ warnings: [], overlaps: [] })).toBeUndefined()
   })
 
-  it('reports blocks sitting on a wire on their own footer line', () => {
-    expect(warningsCentre(['table-over-wire:c1', 'table-over-wire:c2'])).toBe(
-      '⚠ 2 block(s) over a wire'
-    )
-  })
-
-  it('reports both kinds at once — one block can overlap AND cover a wire', () => {
-    expect(warningsCentre(['table-overlap:c1', 'table-over-wire:c1'])).toBe(
-      '⚠ 1 block(s) overlapping or too close · ⚠ 1 block(s) over a wire'
-    )
-  })
-
-  it('names a title block over content', () => {
-    expect(warningsCentre(['title-block-over-content'])).toBe('⚠ title block covers drawing content')
+  it('counts the overlaps', () => {
+    expect(warningsCentre({ warnings: [], overlaps: [overlap, overlap] })).toBe('⚠ 2 overlap(s)')
   })
 
   it('counts every item outside the drawing sheet, whatever its kind', () => {
-    expect(warningsCentre(['outside-sheet:body:x'])).toBe(
+    expect(warningsCentre({ warnings: ['outside-sheet:body:x'], overlaps: [] })).toBe(
       '⚠ 1 item(s) outside the drawing sheet — choose a larger sheet or move them'
     )
-    expect(warningsCentre(['outside-sheet:segment:s1', 'outside-sheet:block:bom:bom', 'outside-sheet:label:l'])).toBe(
-      '⚠ 3 item(s) outside the drawing sheet — choose a larger sheet or move them'
-    )
+    expect(
+      warningsCentre({
+        warnings: ['outside-sheet:segment:s1', 'outside-sheet:block:bom:bom', 'outside-sheet:label:l'],
+        overlaps: []
+      })
+    ).toBe('⚠ 3 item(s) outside the drawing sheet — choose a larger sheet or move them')
   })
 
-  it('joins an outside-sheet warning onto the other lines', () => {
-    expect(warningsCentre(['table-overlap:c1', 'outside-sheet:block:pinout:c2'])).toBe(
-      '⚠ 1 block(s) overlapping or too close · ⚠ 1 item(s) outside the drawing sheet — choose a larger sheet or move them'
+  it('joins the two into one line', () => {
+    expect(warningsCentre({ warnings: ['outside-sheet:block:pinout:c2'], overlaps: [overlap] })).toBe(
+      '⚠ 1 overlap(s) · ⚠ 1 item(s) outside the drawing sheet — choose a larger sheet or move them'
     )
   })
 })
+
+describe('buildDrawingSet overlaps', () => {
+  it('hands the plan’s overlaps to the export UI', () => {
+    const doc = overlapping()
+    const sheet = sheetMm(doc.drawing.sheet)
+    const set = buildDrawingSet(doc, sheet, {})
+    expect(set.overlaps.length).toBeGreaterThan(0)
+    expect(set.overlaps).toEqual(planBoard(doc, sheet).overlaps)
+  })
+})
+
+/** The demo with X1's pinout table dragged onto X2. */
+function overlapping(): HarnessDocument {
+  const doc = demoDocument()
+  doc.drawing.sheetOrigin = { x: 0, y: 20 }
+  doc.drawing.blocks = { pinout: { 'conn-x1': { x: 340, y: 50 } } }
+  return doc
+}

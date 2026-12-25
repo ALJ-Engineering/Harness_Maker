@@ -3,6 +3,7 @@ import type { Id, RouteNode, SheetConfig, TitleBlock, Vec2 } from '@shared/model
 import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, isRollPaper, plotterMinLengthMm } from '@shared/model/schema'
 import { computeFormboard } from '@shared/model/formboard'
 import { serializeDocument } from '@shared/model/serialize'
+import type { PartImages } from '@shared/print/picture'
 import type { ToolOutcome } from '@shared/mcp'
 import { useHarnessStore } from '../store'
 import { obj, oneOf, parseBatch, parseOps, str, type Check, type FieldSpec } from '../../../cli/ops'
@@ -28,6 +29,8 @@ import type { LibraryContext } from '../../../cli/libraryContext'
 export interface ToolContext {
   /** The parts library, listed fresh (a part an agent just added must resolve); null when no folder is set. */
   library: () => Promise<LibraryContext | null>
+  /** The part pictures the canvas shows, which `check` must plan around too. */
+  images: () => PartImages
   /** Formboard mm where `apply_ops` places new bodies — the focused pane's centre. */
   placeAt: () => Vec2
   /** Select an element in the shell; false when no visible pane can draw it. */
@@ -169,7 +172,7 @@ async function check(ctx: ToolContext): Promise<ToolOutcome> {
   const lib = await ctx.library()
   const { doc, loadRepairs, loadMigrations } = S()
   return done({
-    ...checkDocument(doc, lib),
+    ...checkDocument(doc, lib, ctx.images()),
     repairs: loadRepairs.map((r) => r.message),
     migrated: loadMigrations,
     notes: lib ? [] : ['no parts library folder is set; incomplete parts were not computed']

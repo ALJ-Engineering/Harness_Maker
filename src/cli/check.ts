@@ -2,7 +2,8 @@ import type { HarnessDocument } from '@shared/model/schema'
 import { runDrc, type Finding } from '@shared/drc'
 import { planBoard } from '@shared/print/board'
 import { sheetMm } from '@shared/print/sheet'
-import { outsideSheetFindings } from '@shared/print/sheetFindings'
+import type { PartImages } from '@shared/print/picture'
+import { boardFindings } from '@shared/print/sheetFindings'
 import { wiringTable, connectorPinouts, type ConnectorPinout } from '@shared/print/tableData'
 import type { Cell, Row } from '@shared/print/tables'
 import type { LibraryContext } from './libraryContext'
@@ -53,7 +54,8 @@ export function documentPartNumbers(doc: HarnessDocument): string[] {
   return [...pns].sort()
 }
 
-export function checkDocument(doc: HarnessDocument, lib: LibraryContext | null): CheckResult {
+/** `images`: the part pictures the drawing shows. Without them no picture block is planned, so none is checked. */
+export function checkDocument(doc: HarnessDocument, lib: LibraryContext | null, images: PartImages = {}): CheckResult {
   const wiring = wiringTable(doc).rows.map((r: Row) => ({
     from: cellText(r.from),
     to: cellText(r.to),
@@ -69,12 +71,11 @@ export function checkDocument(doc: HarnessDocument, lib: LibraryContext | null):
         .filter((p) => p.reasons.length > 0)
     : null
   return {
-    // Same finding set as the app's DRC panel: rule findings, then whatever the
-    // one fixed drawing sheet would cut off. Part pictures are not loaded here,
-    // so picture blocks are not planned (and cannot be flagged) by the CLI.
+    // Same finding set as the app's DRC panel: rule findings, then what the one
+    // drawing sheet would cut off and what prints on top of something else.
     findings: [
       ...runDrc(doc, lib?.catalog),
-      ...outsideSheetFindings(planBoard(doc, sheetMm(doc.drawing.sheet)).warnings, doc)
+      ...boardFindings(planBoard(doc, sheetMm(doc.drawing.sheet), undefined, images), doc)
     ],
     wiring,
     pinouts: connectorPinouts(doc),
