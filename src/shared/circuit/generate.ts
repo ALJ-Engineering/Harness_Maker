@@ -222,7 +222,7 @@ export function planGenerate(doc: HarnessDocument, units: CircuitUnits): Circuit
   const described = (ownerId: Id): string => `(${partNumber.get(ownerId) ?? 'no part number'})`
 
   const lost = stored
-    .filter((p) => designator.has(p.ownerId) && !units.get(p.ownerId, p.unit))
+    .filter((p) => designator.has(p.ownerId) && !units.unclear.has(p.ownerId) && !units.get(p.ownerId, p.unit))
     .map((p) => ({ ownerId: p.ownerId, designator: designator.get(p.ownerId)!, unit: p.unit }))
     .sort((a, b) => natCompare(a.designator, b.designator) || natCompare(a.unit, b.unit))
   if (lost.length) {

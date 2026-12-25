@@ -3,11 +3,14 @@ import { wireRefIndex } from '../export/bom'
 import { CELL_COLUMNS, CELL_ROWS } from '../model/circuitLayout'
 import { endpointHandleId } from '../model/endpoints'
 import { computeNets } from '../model/nets'
+import { withOwnWireIds } from '../model/sameIds'
 import type { HarnessDocument, Id, Rail, Wire } from '../model/schema'
 import { bodyOf } from '../print/names'
 import { unitName } from './edit'
 import { circuitEmptyReason, wireEndName, type CircuitResult } from './layout'
+import { sameIdFindings } from './sameIds'
 import { CONTACT_SYMBOLS, OPERATED_SYMBOLS } from './symbols/pins'
+import { listed } from './texts'
 import { railRefs, unitRef, wireRef } from './whole'
 import { wireTitle } from './wireNames'
 import { unplacedUnits } from './wires'
@@ -29,15 +32,16 @@ const finding = (rule: string, severity: Severity, message: string, refs: Entity
 /** Without those that are the same as one before. */
 const once = <T>(list: T[]): T[] => [...new Map(list.map((item) => [JSON.stringify(item), item])).values()]
 
-/** `a`, `a and b`, `a, b and c`. */
-const listed = (names: string[]): string =>
-  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-
 export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Finding[] {
+  const sameIds = sameIdFindings(doc, (wire) => {
+    const [from, to] = wire.ends.map((ep) => wireEndName(doc, ep))
+    return wireTitle({ name: result.wire.name(wire), from, to })
+  })
   // Before there is a layout every wire would be a line, and none of them says what to do.
   const empty = circuitEmptyReason(doc)
-  if (empty !== null) return doc.wires.length ? [finding('wire-not-drawn', 'error', empty, [])] : []
+  if (empty !== null) return [...sameIds, ...(doc.wires.length ? [finding('wire-not-drawn', 'error', empty, [])] : [])]
   return [
+    ...sameIds,
     ...railNets(doc),
     ...result.notDrawn.map((n) =>
       finding('wire-not-drawn', 'error', `Wire ${wireTitle(n)} is not drawn: ${n.reason}`, [{ kind: 'wire', id: n.wireId }])
@@ -47,7 +51,8 @@ export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Fi
     ...sheetNotes(result, 'conflict', 'cell-conflict'),
     ...sheetNotes(result, undefined, 'crowded'),
     ...contactsWithoutCoil(doc, result),
-    ...takenNumbers(doc, result)
+    ...takenNumbers(doc, result),
+    ...sameNames(doc)
   ]
 }
 
@@ -97,7 +102,7 @@ function unitsNotPlaced(doc: HarnessDocument, { units }: CircuitResult): Finding
 function unknownUnits(doc: HarnessDocument, { units }: CircuitResult): Finding[] {
   const unknown = new Map<Id, string[]>()
   for (const { ownerId, unit } of doc.circuit?.placements ?? [])
-    if (!units.get(ownerId, unit)) unknown.set(ownerId, [...(unknown.get(ownerId) ?? []), unit])
+    if (!units.get(ownerId, unit) && !units.unclear.has(ownerId)) unknown.set(ownerId, [...(unknown.get(ownerId) ?? []), unit])
   const noRecord = new Set(units.missingRecords.map((m) => m.ownerId))
   return [...doc.connectors, ...doc.splices, ...doc.freeTerminals, ...doc.cables].flatMap((entity) => {
     const keys = unknown.get(entity.id)
@@ -137,9 +142,12 @@ function contactsWithoutCoil(doc: HarnessDocument, { units }: CircuitResult): Fi
   })
 }
 
+/** As a person compares two names. */
+const plain = (text: string): string => text.trim().toLowerCase()
+
 /** The cables and markers with the number of another wire: on the sheets, `W7 BK` of a cable W7 looks like wire W7. */
-function takenNumbers(doc: HarnessDocument, { wire: names }: CircuitResult): Finding[] {
-  const plain = (text: string): string => text.trim().toLowerCase()
+function takenNumbers(given: HarnessDocument, { wire: names }: CircuitResult): Finding[] {
+  const doc = withOwnWireIds(given)
   const byId = new Map(doc.wires.map((w) => [w.id, w]))
   const numbers = wireRefIndex(doc)
   const byNumber = new Map([...numbers].map(([id, number]) => [plain(number), byId.get(id)!]))
@@ -160,4 +168,28 @@ function takenNumbers(doc: HarnessDocument, { wire: names }: CircuitResult): Fin
   })
   // The sheets print two equal markers of a wire once.
   return [...cables, ...once(markers)]
+}
+
+/** The names that two cables or two rails have, and the rails without one. */
+function sameNames(doc: HarnessDocument): Finding[] {
+  const same = <T extends { name: string }>(list: T[]): T[][] => {
+    const byName = new Map<string, T[]>()
+    for (const item of list) byName.set(plain(item.name), [...(byName.get(plain(item.name)) ?? []), item])
+    return [...byName.values()].filter((group) => group.length > 1)
+  }
+  const cables = same(doc.cables).map((group) => {
+    const name = group[0].name.trim()
+    const message = `${group.length} cables ${name ? `are called ${name}` : 'have no name'}, so their cores have the same names on the sheets`
+    return finding('same-name', 'warning', message, group.map(({ id }) => ({ kind: 'cable', id })))
+  })
+  const all = doc.circuit?.rails ?? []
+  const splices = (rail: Rail): string => listed(rail.spliceIds.map((id) => bodyOf(doc, id)?.name ?? id))
+  const rails = same(all.filter((r) => plain(r.name))).map((group) => {
+    const which = group.map((rail) => `the one with ${splices(rail)}`).join(', ')
+    return finding('same-name', 'warning', `${group.length} rails are called ${group[0].name.trim()}: ${which}`, group.flatMap(railRefs))
+  })
+  const nameless = all
+    .filter((r) => !plain(r.name))
+    .map((rail) => finding('rail-without-name', 'warning', `The rail with ${splices(rail)} has no name on the sheets`, railRefs(rail)))
+  return [...cables, ...rails, ...nameless]
 }

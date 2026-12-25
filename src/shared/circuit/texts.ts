@@ -14,6 +14,10 @@ export interface PlacedText {
   of: string // `wire:<id>`, `unit:<ownerId>:<key>`, `rail:<id>`, `table:<ownerId>` or `link:<wireId>`
 }
 
+/** Names in a sentence: `a`, `a and b`, `a, b and c`. */
+export const listed = (names: string[]): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
 export const WIRE_SIZE = 2.2
 export const TAG_SIZES = [2.5, 2, 1.6]
 export const SMALL = 2

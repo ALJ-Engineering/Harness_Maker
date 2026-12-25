@@ -271,6 +271,34 @@ describe('circuit-wire-number-taken', () => {
   })
 })
 
+describe('names that two things have', () => {
+  it('circuit-same-name: two cables', () => {
+    const d = generated()
+    d.doc.cables.push({ id: 'cable-2', name: ' cbl1', coreWireIds: [] })
+    expect(lines(d)).toEqual(['warning same-name: 2 cables are called CBL1, so their cores have the same names on the sheets'])
+    expect(refs(d)).toEqual(['cable cable-CBL1, cable cable-2'])
+    for (const cable of d.doc.cables) cable.name = ''
+    expect(lines(d)).toEqual(['warning same-name: 2 cables have no name, so their cores have the same names on the sheets'])
+  })
+
+  it('circuit-same-name: two rails', () => {
+    const d = generated()
+    d.doc.circuit!.rails.find((r) => r.name === '0 V')!.name = '+24 V '
+    expect(lines(d)).toEqual(['warning same-name: 2 rails are called +24 V: the one with XP1 and XP2, the one with XM1'])
+    expect(refs(d)).toEqual(['splice splice-XP1, splice splice-XP2, splice splice-XM1'])
+  })
+
+  it('circuit-rail-without-name: once for each', () => {
+    const d = generated()
+    for (const rail of d.doc.circuit!.rails.slice(0, 2)) rail.name = ' '
+    expect(lines(d)).toEqual([
+      'warning rail-without-name: The rail with XL1 has no name on the sheets',
+      'warning rail-without-name: The rail with XL2 has no name on the sheets'
+    ])
+    expect(refs(d)).toEqual(['splice splice-XL1', 'splice splice-XL2'])
+  })
+})
+
 describe('circuitFindings, a symbol that got wider', () => {
   /** Four terminals on top of A1.supply, three of them new in the library: it now runs into Q1. */
   function widened(): Drawing {

@@ -1,28 +1,28 @@
 import type { DrawingType, Endpoint, HarnessDocument, Id, Sleeving, SleevingType } from './schema'
 import { endpointBodyId } from './endpoints'
+import { allOf, cavitiesOf, either } from './sameIds'
 
-/** Human-readable label for an endpoint, e.g. "X1.3" or "T1 ring → B+ stud". */
+/**
+ * Human-readable label for an endpoint, e.g. "X1.3" or "T1 ring → B+ stud". In a
+ * PLC schematic an id that two things have gives both: "K1.A1 or K2.A1".
+ */
 export function describeEndpoint(doc: HarnessDocument, ep: Endpoint): string {
   switch (ep.type) {
-    case 'cavity': {
-      const c = doc.connectors.find((c) => c.cavities.some((cv) => cv.id === ep.cavityId))
-      const cv = c?.cavities.find((cv) => cv.id === ep.cavityId)
-      return c && cv ? `${c.designator}.${cv.position}` : 'cavity ?'
-    }
+    case 'cavity':
+      return either(cavitiesOf(doc, ep.cavityId).map((x) => `${x.connector.designator}.${x.cavity.position}`)) ?? 'cavity ?'
     case 'freeTerminal': {
-      const ft = doc.freeTerminals.find((f) => f.id === ep.terminalId)
-      if (!ft) return 'terminal ?'
-      return ft.landsOn
-        ? `${ft.designator} ${ft.kind} → ${ft.landsOn}`
-        : `${ft.designator} ${ft.kind}`
+      const terminals = allOf(doc, doc.freeTerminals, (f) => f.id === ep.terminalId)
+      return (
+        either(terminals.map((ft) => `${ft.designator} ${ft.kind}${ft.landsOn ? ` → ${ft.landsOn}` : ''}`)) ?? 'terminal ?'
+      )
     }
     case 'splice': {
-      const sp = doc.splices.find((s) => s.id === ep.spliceId)
-      return sp ? `${sp.designator} (${sp.kind})` : 'splice ?'
+      const splices = allOf(doc, doc.splices, (s) => s.id === ep.spliceId)
+      return either(splices.map((sp) => `${sp.designator} (${sp.kind})`)) ?? 'splice ?'
     }
     case 'shield': {
-      const cab = doc.cables.find((c) => c.id === ep.cableId)
-      return `${cab?.name ?? 'cable'} shield ${ep.end}`
+      const cables = allOf(doc, doc.cables, (c) => c.id === ep.cableId)
+      return `${either(cables.map((c) => c.name ?? 'cable')) ?? 'cable'} shield ${ep.end}`
     }
   }
 }

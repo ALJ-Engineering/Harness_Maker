@@ -4,6 +4,7 @@ import { describeEndpoint, describeSleeving } from '../model/describe'
 import { twistDescription, twistWireNames } from '../model/formboard'
 import { wireLength, spanLengthMm, spanPieceLengthsMm, bundleLengthMm, type LengthSource } from '../model/geometry'
 import { sortedCavities } from '../model/anchors'
+import { withOwnWireIds } from '../model/sameIds'
 
 /** A part category in the BOM, used to group otherwise-equal part numbers. */
 export type BomCategory =
@@ -102,7 +103,8 @@ export interface CutRow {
  * with no part is listed all the same, by `describeSleeving` ("PVC tube 5mm
  * BK") with an empty `partNumber`.
  */
-export function computeBom(doc: HarnessDocument): BomLine[] {
+export function computeBom(given: HarnessDocument): BomLine[] {
+  const doc = withOwnWireIds(given)
   const byKey = new Map<string, BomLine>()
   const unknownSeen = new Map<string, boolean>()
 
@@ -236,7 +238,8 @@ export function conductorRef(doc: HarnessDocument, wire: Wire, numbers = wireRef
  * it one. For derived wire rows, `addLengthMm` shows how much of `lengthMm` is the
  * strip/termination/service-loop allowance (0 = bare routed centreline).
  */
-export function computeCutList(doc: HarnessDocument): CutRow[] {
+export function computeCutList(given: HarnessDocument): CutRow[] {
+  const doc = withOwnWireIds(given)
   const wireIdx = wireRefIndex(doc)
   const rows: CutRow[] = doc.wires
     .filter((w) => w.cableId == null)

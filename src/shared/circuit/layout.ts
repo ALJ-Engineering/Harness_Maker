@@ -1,9 +1,11 @@
 import type { Endpoint, HarnessDocument, Id, Rail, Vec2, Wire } from '../model/schema'
 import { endpointHandleId } from '../model/endpoints'
+import { allOf, cavitiesOf, either, withOwnWireIds } from '../model/sameIds'
 import type { Rect } from '../print/sheet'
 import { unitName } from './edit'
 import { BOTTOM_RAIL_Y, CELLS_X, COL_W, COLS, TOP_RAIL_Y } from './grid'
 import { LabelWriter } from './labels'
+import { unclearWires } from './sameIds'
 import { near, samePoint, Scene, segmentsOf, span, unitStep } from './scene'
 import { drawWires, type SheetWires } from './sheetWires'
 import { tableBand } from './tables'
@@ -64,8 +66,8 @@ export interface CircuitResult {
   /** What the sheets call the wires. */
   wire: WireNames
   /**
-   * Wires with an end that is on no sheet, and those `crowded` gives a reason for. `name` is as in
-   * `WireNames`, `reason` goes after a colon.
+   * Wires with an end that is on no sheet, those that cannot be told from another by their ids, and those
+   * `crowded` gives a reason for. `name` is as in `WireNames`, `reason` goes after a colon.
    */
   notDrawn: { wireId: Id; name: string; from: string; to: string; reason: string }[]
   missingSymbols: string[] // part numbers without a record
@@ -79,25 +81,44 @@ export function circuitEmptyReason(doc: HarnessDocument): string | null {
   return null
 }
 
-/** A wire end as the schematic names it: `K1:A1`, a splice's or end mark's designator, `CBL1 shield a`. */
+/**
+ * A wire end as the schematic names it: `K1:A1`, a splice's or end mark's designator, `CBL1 shield a`. An id
+ * that two things have gives both, `K1:A1 or K2:A1`.
+ */
 export function wireEndName(doc: HarnessDocument, ep: Endpoint): string {
   switch (ep.type) {
     case 'cavity':
-      for (const c of doc.connectors)
-        for (const cavity of c.cavities) if (cavity.id === ep.cavityId) return `${c.designator}:${cavity.position}`
-      return '?'
+      return either(cavitiesOf(doc, ep.cavityId).map((x) => `${x.connector.designator}:${x.cavity.position}`)) ?? '?'
     case 'splice':
-      return doc.splices.find((s) => s.id === ep.spliceId)?.designator ?? '?'
+      return either(allOf(doc, doc.splices, (s) => s.id === ep.spliceId).map((s) => s.designator)) ?? '?'
     case 'freeTerminal':
-      return doc.freeTerminals.find((t) => t.id === ep.terminalId)?.designator ?? '?'
+      return either(allOf(doc, doc.freeTerminals, (t) => t.id === ep.terminalId).map((t) => t.designator)) ?? '?'
     case 'shield':
-      return `${doc.cables.find((c) => c.id === ep.cableId)?.name ?? '?'} shield ${ep.end}`
+      return `${either(allOf(doc, doc.cables, (c) => c.id === ep.cableId).map((c) => c.name)) ?? '?'} shield ${ep.end}`
   }
 }
 
-export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): CircuitResult {
-  const units = resolveUnits(doc, catalog)
-  const classes = classifyWires(doc, units)
+export function layoutCircuit(given: HarnessDocument, catalog?: CircuitCatalog): CircuitResult {
+  // Every wire has an id of its own here, and those that could be taken for another are not in `doc`.
+  const own = withOwnWireIds(given)
+  const called = wireNames(own, catalog)
+  const names = new Map<string, string>()
+  const name = (ep: Endpoint): string => {
+    const key = endpointHandleId(ep)
+    const known = names.get(key) ?? wireEndName(own, ep)
+    names.set(key, known)
+    return known
+  }
+  const title = (w: Wire): string => {
+    const [from, to] = w.ends.map(name)
+    return wireTitle({ name: called.name(w), from, to })
+  }
+  const unclear = unclearWires(given, title)
+  const doc = unclear.size ? { ...own, wires: own.wires.filter((w) => !unclear.has(w.id)) } : own
+
+  const units = resolveUnits(own, catalog)
+  const classes = classifyWires(own, units)
+  for (const id of unclear.keys()) classes.set(id, 'not-drawn')
   const sheets = doc.circuit?.sheets ?? []
   const sheetNumber = new Map(sheets.map((s, i) => [s.id, i + 1]))
   const places = new Map<ResolvedUnit, Place>()
@@ -106,26 +127,15 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
     places.set(unit, { unit, sheet: sheetNumber.get(p.sheetId)!, column: p.column, row: p.row })
   }
 
-  const names = new Map<string, string>()
   const all: Whole = {
     doc,
     units,
     classes,
     places,
     rails: sheets.map(() => ({ drawn: [], left: [] })),
-    name(ep) {
-      const key = endpointHandleId(ep)
-      const known = names.get(key)
-      if (known !== undefined) return known
-      const name = wireEndName(doc, ep)
-      names.set(key, name)
-      return name
-    },
-    wire: wireNames(doc, catalog),
-    title(wire) {
-      const [from, to] = wire.ends.map((ep) => all.name(ep))
-      return wireTitle({ name: all.wire.name(wire), from, to })
-    }
+    name,
+    wire: called,
+    title
   }
 
   // The rails on each sheet: those a wire between a unit and a rail lands on.
@@ -160,21 +170,21 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
   }
 
   const { sheets: drawn, gone } = drawWires(all)
-  const whyNot = (wire: Wire): string | null => {
-    const left = gone.get(wire.id)
+  const whyNot = (w: Wire): string | null => {
+    const left = gone.get(w.id)
     if (left) return `on sheet ${left.sheet}, ${left.why}`
-    if (classes.get(wire.id) === 'not-drawn') return noPlace(all, wire)
-    return classes.get(wire.id) === 'rail-link' && !sheets.length ? 'there is no sheet yet' : null
+    if (classes.get(w.id) === 'not-drawn') return unclear.get(w.id) ?? noPlace(all, w)
+    return classes.get(w.id) === 'rail-link' && !sheets.length ? 'there is no sheet yet' : null
   }
   return {
     sheets: sheets.map((s, i) => layoutSheet(all, i + 1, s.title ?? '', links[i], drawn[i])),
     units,
     classes,
-    wire: all.wire,
-    notDrawn: doc.wires.flatMap((wire) => {
-      const reason = whyNot(wire)
-      const [from, to] = wire.ends.map((ep) => all.name(ep))
-      return reason === null ? [] : [{ wireId: wire.id, name: all.wire.name(wire), from, to, reason }]
+    wire: called,
+    notDrawn: own.wires.flatMap((w, i) => {
+      const reason = whyNot(w)
+      const [from, to] = w.ends.map(name)
+      return reason === null ? [] : [{ wireId: given.wires[i].id, name: called.name(w), from, to, reason }]
     }),
     missingSymbols: [...new Set(units.missingRecords.map((m) => m.partNumber))]
   }

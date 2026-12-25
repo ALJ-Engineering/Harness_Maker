@@ -29,6 +29,7 @@ import {
 } from '../export/bom'
 import { describeEndpoint, describeSleeving } from '../model/describe'
 import { sortedCavities, natCompare } from '../model/anchors'
+import { cavitiesOf, either, withOwnWireIds } from '../model/sameIds'
 
 export interface TableSpec {
   cols: Column[]
@@ -150,7 +151,8 @@ function bomUsage(doc: HarnessDocument, line: BomLine, wireIdx: Map<Id, string>)
   }
 }
 
-function bomRows(doc: HarnessDocument): Row[] {
+function bomRows(given: HarnessDocument): Row[] {
+  const doc = withOwnWireIds(given)
   const lines = computeBom(doc)
   const wireIdx = wireRefIndex(doc)
   return lines.map((l) => ({
@@ -193,9 +195,7 @@ const WIRING_COLS: Column[] = [
 /** The `pin.partNumber` of the cavity at `ends[0]`, if that end is a cavity. */
 function fromContactPn(doc: HarnessDocument, end0: Endpoint): string {
   if (end0.type !== 'cavity') return ''
-  const owner = doc.connectors.find((c) => c.cavities.some((cv) => cv.id === end0.cavityId))
-  const cav = owner?.cavities.find((cv) => cv.id === end0.cavityId)
-  return cav?.pin?.partNumber ?? ''
+  return either(cavitiesOf(doc, end0.cavityId).flatMap(({ cavity }) => cavity.pin?.partNumber ?? [])) ?? ''
 }
 
 /**
@@ -208,7 +208,8 @@ function fromContactPn(doc: HarnessDocument, end0: Endpoint): string {
  * it, and a silently misaligned row would put one wire's length and contact
  * part number against another wire's endpoints.
  */
-export function wiringTable(doc: HarnessDocument): TableSpec {
+export function wiringTable(given: HarnessDocument): TableSpec {
+  const doc = withOwnWireIds(given)
   const wireIdx = wireRefIndex(doc)
   const wires = doc.wires.filter((w) => w.cableId == null)
   const cutById = new Map(computeCutList(doc).map((r) => [r.sourceId, r]))
@@ -283,7 +284,8 @@ const CUTLIST_COLS: Column[] = [
  * wire (or read a gauge off the wrong entity). `num` stays positional: it is a
  * display line number, not an identity.
  */
-export function cutlistTable(doc: HarnessDocument): TableSpec {
+export function cutlistTable(given: HarnessDocument): TableSpec {
+  const doc = withOwnWireIds(given)
   const wireIdx = wireRefIndex(doc)
   const wireById = new Map(doc.wires.filter((w) => w.cableId == null).map((w) => [w.id, w]))
   const cableById = new Map(doc.cables.map((c) => [c.id, c]))
@@ -374,7 +376,8 @@ const pinoutTable = (rows: Row[]): TableSpec => ({
  * their `describeEndpoint` label, both natural/numeric-aware (X1, X2, X10 —
  * not X1, X10, X2) via the same `natCompare` used for cavity display order.
  */
-export function connectorPinouts(doc: HarnessDocument): ConnectorPinout[] {
+export function connectorPinouts(given: HarnessDocument): ConnectorPinout[] {
+  const doc = withOwnWireIds(given)
   const wireIdx = wireRefIndex(doc)
   const result: ConnectorPinout[] = []
 

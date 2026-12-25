@@ -1,4 +1,5 @@
 import { wireRefIndex } from '../export/bom'
+import { either } from '../model/sameIds'
 import type { HarnessDocument, Id, Wire, WireColor } from '../model/schema'
 import type { Label } from './texts'
 import type { CircuitCatalog } from './units'
@@ -28,6 +29,7 @@ export const wireTitle = ({ name, from, to }: { name: string; from: string; to: 
 
 const colourText = ({ base, stripes }: WireColor): string => [base, ...(stripes ?? [])].join('/')
 
+/** `doc` has an id for each wire: `withOwnWireIds`. */
 export function wireNames(doc: HarnessDocument, catalog?: CircuitCatalog): WireNames {
   const numbers = wireRefIndex(doc) // the cut list's and the wiring table's
   const cores = coreNames(doc, catalog)
@@ -72,11 +74,12 @@ export function wireNames(doc: HarnessDocument, catalog?: CircuitCatalog): WireN
  * a clear one by its place: two cores with one text could be connected the wrong way
  * round. So could `core 2` and a core with the name `2`, and then the place is written
  * out. A second core of that colour counts without a wire too, if the library record
- * has it.
+ * has it. A core of two cables gets both names.
  */
 function coreNames(doc: HarnessDocument, catalog?: CircuitCatalog): Map<Id, string> {
   const wires = new Map(doc.wires.map((w) => [w.id, w]))
-  const names = new Map<Id, string>()
+  const names = new Map<Id, string[]>()
+  const add = (id: Id, name: string): void => void names.set(id, [...(names.get(id) ?? []), name])
   for (const cable of doc.cables) {
     const inRecord = (cable.part && catalog?.part(cable.part.partNumber)?.cable?.cores) ?? []
     const cores = cable.coreWireIds.map((id, i) => {
@@ -88,14 +91,14 @@ function coreNames(doc: HarnessDocument, catalog?: CircuitCatalog): Map<Id, stri
     })
     const hasNumber = (name: string, n: number): boolean => (name.match(/\d+/g) ?? []).some((digits) => Number(digits) === n)
     const drain = cable.shield?.drainWireId
-    if (drain) names.set(drain, `${cable.name} drain`)
+    if (drain) add(drain, `${cable.name} drain`)
     cores.forEach((core, i) => {
       const rest = cores.filter((o) => o !== core)
       const others = new Set(['drain', ...rest.flatMap((o) => [o.colour, o.name, o.place, o.inWords])])
       const clear = [core.twice ? '' : core.colour, core.name].find((text) => text && !others.has(text))
       const place = rest.some((o) => hasNumber(o.name, i + 1)) ? core.inWords : core.place
-      names.set(core.id, `${cable.name} ${clear ?? place}`)
+      add(core.id, `${cable.name} ${clear ?? place}`)
     })
   }
-  return names
+  return new Map([...names].map(([id, list]) => [id, either(list)!]))
 }

@@ -130,6 +130,8 @@ export function planPlace(
   if (owner === undefined) return { error: `Nothing has the id ${p.ownerId}.` }
   const rail = doc.circuit?.rails.find((r) => r.spliceIds.includes(p.ownerId))
   if (rail) return { error: `${owner} is in rail ${rail.name}, so it has no cell of its own.` }
+  if (units.unclear.has(p.ownerId))
+    return { error: `${owner} has no place, as something else has the same id (${p.ownerId}). Each needs an id of its own in the file.` }
   const unit = units.get(p.ownerId, p.unit)
   if (!unit) return { error: `${owner} has no unit ${p.unit}.` }
   const name = unitName(owner, p.unit)

@@ -2,6 +2,7 @@ import type { Cavity, Connector, Endpoint, HarnessDocument, Id, Rail } from '../
 import { natCompare, sortedCavities } from '../model/anchors'
 import { endpointHandleId } from '../model/endpoints'
 import type { CircuitRole, LibraryCircuitUnit, LibraryPart } from '../parts/librarySchema'
+import { bodiesWithOneId } from './sameIds'
 import { SYMBOL_PINS, type PinDir, type SymbolName } from './symbols/pins'
 
 /**
@@ -42,6 +43,8 @@ export interface CircuitUnits {
   list: ResolvedUnit[] // natural order: designator, then index
   get(ownerId: Id, key: string): ResolvedUnit | undefined
   at(ep: Endpoint): { unit: ResolvedUnit; pin: UnitPin } | { rail: Rail; spliceId: Id } | null
+  /** The ids that two owners have. They have no units here: a placement could be of either. */
+  unclear: Set<Id>
   /** Connectors with a part number the library has no record for. */
   missingRecords: { ownerId: Id; designator: string; partNumber: string }[]
 }
@@ -194,7 +197,10 @@ export function resolveUnits(doc: HarnessDocument, catalog?: CircuitCatalog): Ci
     owners.push({ designator: name, units })
   }
 
-  const list = owners.sort((a, b) => natCompare(a.designator, b.designator)).flatMap((o) => o.units)
+  const unclear = new Set(bodiesWithOneId(doc).map(([{ id }]) => id))
+  const list = owners
+    .sort((a, b) => natCompare(a.designator, b.designator))
+    .flatMap((o) => o.units.filter((u) => !unclear.has(u.ownerId)))
 
   const unitKey = (ownerId: Id, key: string): string => JSON.stringify([ownerId, key])
   const byKey = new Map(list.map((u) => [unitKey(u.ownerId, u.key), u]))
@@ -212,6 +218,7 @@ export function resolveUnits(doc: HarnessDocument, catalog?: CircuitCatalog): Ci
       }
       return byEndpoint.get(endpointHandleId(ep)) ?? null
     },
+    unclear,
     missingRecords
   }
 }
