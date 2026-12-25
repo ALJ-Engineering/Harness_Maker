@@ -90,6 +90,13 @@ describe('the headless export of a PLC schematic', () => {
     expect(warnings.at(-1)).toBe('No symbol for: EX-CONTACTOR')
   })
 
+  it('refuses a library that cannot be listed, as every device would be a box', async () => {
+    await rm(join(library, 'parts'), { recursive: true, force: true })
+    await writeFile(join(library, 'parts'), 'a file')
+    await expect(run(generatedFixture().doc)).rejects.toThrow(`cannot open parts library ${library}: ENOTDIR`)
+    expect(renderExportToPdf).not.toHaveBeenCalled()
+  })
+
   it('names a library folder that is not there', async () => {
     const { warnings } = await run(generatedFixture().doc, { library: join(dir, 'libary') })
     expect(warnings[0]).toMatch(/^parts library: cannot read .+: ENOENT/)
@@ -119,8 +126,7 @@ describe('the headless export of a PLC schematic', () => {
   it('refuses a schematic with nothing to draw, and writes no file', async () => {
     const { doc, parts } = circuitFixture()
     await addParts(parts)
-    await expect(run(doc)).rejects.toThrow(circuitEmptyReason(doc)!)
-    await expect(run({ ...doc, connectors: [] })).rejects.toThrow('no connectors yet')
+    await expect(run(doc)).rejects.toThrow(circuitEmptyReason(doc, 'command')!)
     expect(renderExportToPdf).not.toHaveBeenCalled()
     expect((await readdir(dir)).sort()).toEqual(['library', 'm.harness.json'])
   })

@@ -2,6 +2,7 @@ import { existsSync } from 'fs'
 import type { ToolOutcome } from '../../shared/mcp'
 import { obj, str, type Check, type FieldSpec, type OpName } from '../../cli/ops'
 import { libraryPutText, librarySearch, libraryShow } from '../../cli/library'
+import { openLibrary } from '../../cli/session'
 import { CELL_COLUMNS, CELL_ROWS } from '../../shared/model/circuitLayout'
 
 /**
@@ -304,6 +305,11 @@ export async function runLibraryTool(name: string, args: unknown, dir: string | 
   if (bad) return refuse(`arguments: ${bad}`)
   if (!dir) return refuse('no parts library folder is set — the user chooses one in Settings ▸ Parts library folder…')
   if (!existsSync(dir)) return refuse(`parts library folder ${dir} does not exist`)
+  try {
+    await openLibrary(dir)
+  } catch (e) {
+    return refuse((e as Error).message)
+  }
   const a = args as Record<string, unknown>
   try {
     if (name === 'library_search') return { ok: true, result: await librarySearch(dir, a.text as string) }

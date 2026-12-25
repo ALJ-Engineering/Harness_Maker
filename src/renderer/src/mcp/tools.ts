@@ -12,7 +12,7 @@ import { runOps } from '../../../cli/batch'
 import { checkDocument } from '../../../cli/check'
 import { ONE_BOX, showDocument } from '../../../cli/show'
 import { repairsOnReload } from '../../../cli/repairs'
-import type { LibraryContext } from '../../../cli/libraryContext'
+import { cannotOpenLibrary, listingError, type LibraryContext } from '../../../cli/libraryContext'
 
 /**
  * The document tools of the in-app MCP server: what an agent can read and do
@@ -133,12 +133,9 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
 async function openLibrary(ctx: ToolContext): Promise<{ lib: LibraryContext } | { lib: null; why: string }> {
   const lib = await ctx.library()
   if (!lib) return { lib: null, why: NO_LIBRARY }
-  // Of a record file only the name is given, of the folder its path.
-  const folder = lib.errors.find((e) => /[\\/]/.test(e.file))
-  // One without `parts/` is an empty library, as for the CLI.
-  if (!folder || (lib.dirExists && folder.error.startsWith('ENOENT'))) return { lib }
-  if (lib.dirExists) return { lib: null, why: `cannot open parts library ${lib.dir}: ${folder.error}` }
-  return { lib: null, why: `parts library folder ${lib.dir} does not exist` }
+  if (!lib.dirExists) return { lib: null, why: `parts library folder ${lib.dir} does not exist` }
+  const error = listingError(lib.errors)
+  return error === undefined ? { lib } : { lib: null, why: cannotOpenLibrary(lib.dir, error) }
 }
 
 // ── reads ──────────────────────────────────────────────────────────────────

@@ -239,6 +239,33 @@ describe('harness commands', () => {
     expect(out.join('')).toContain(`note: parts library folder ${missing} does not exist`)
   })
 
+  it('a library that cannot be listed is refused with the reason by every command that reads it', async () => {
+    const lib = join(tmp, 'lib')
+    mkdirSync(lib)
+    writeFileSync(join(lib, 'parts'), 'a file')
+    const file = join(tmp, 'm.harness.json')
+    const { doc } = generatedFixture()
+    writeFileSync(file, serializeDocument(doc))
+    const before = readFileSync(file, 'utf8')
+    for (const args of [
+      ['apply', file, rec('ops', [{ op: 'circuit-unplace', unit: 'K1' }])],
+      ['check', file],
+      ['show', file],
+      ['library', 'show', 'PIN-1'],
+      ['library', 'search', 'x']
+    ]) {
+      out = []
+      expect(await run(...args, '--library', lib, '--json'), args.join(' ')).toBe(1)
+      expect(json()).toEqual({ ok: false, errors: [expect.stringContaining(`cannot open parts library ${lib}: ENOTDIR`)] })
+    }
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    // One without the folder of its records has none yet.
+    rmSync(join(lib, 'parts'))
+    expect(await run('library', 'search', 'x', '--library', lib, '--json')).toBe(0)
+    expect(await run('check', file, '--library', lib, '--json')).toBe(0)
+    expect(json().incompleteParts).toContainEqual({ partNumber: 'EX-PLC', reasons: ['EX-PLC: not in library'] })
+  })
+
   it('check without a library still reports and says the incomplete list is unavailable', async () => {
     const file = join(tmp, 'n.harness.json')
     await run('new', file)
@@ -440,6 +467,14 @@ describe('harness commands', () => {
     expect(out.join('\n')).toContain(
       '[circuit-wire-not-drawn] Wire W1 XL1 – Q1:1 is not drawn: on sheet 1, Q1:1 is in the same place as A1:24V'
     )
+  })
+
+  it('check tells how to lay out a PLC schematic with an operation, not at the window', async () => {
+    const f = join(tmp, 'm.harness.json')
+    writeFileSync(f, serializeDocument(circuitFixture().doc))
+    expect(await run('check', f)).toBe(0)
+    expect(out[0]).toContain('[circuit-wire-not-drawn] Nothing is placed yet. Run the circuit-generate operation.')
+    expect(out[0]).not.toContain('Press')
   })
 
   it('new --type sets the drawing type; formboard is the default and leaves no trace', async () => {

@@ -71,7 +71,7 @@ export function checkDocument(doc: HarnessDocument, lib: LibraryContext | null, 
   return {
     // Same finding set as the app's DRC panel: rule findings, then what is wrong
     // with the drawing.
-    findings: [...runDrc(doc, lib?.catalog), ...drawingFindings(doc, { catalog: lib?.catalog, images })],
+    findings: [...runDrc(doc, lib?.catalog), ...drawingFindings(doc, { catalog: lib?.catalog, images, reader: 'command' })],
     wiring,
     pinouts: connectorPinouts(doc),
     incompleteParts

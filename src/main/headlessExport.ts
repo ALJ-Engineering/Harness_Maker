@@ -5,6 +5,7 @@ import { reconcileDocument } from '../shared/model/reconcile'
 import { isCircuit } from '../shared/model/circuitLayout'
 import { LibraryCatalog } from '../shared/parts/catalog'
 import { buildDrawingSet, missingSymbolsLine } from '../shared/print/drawingSet'
+import { circuitEmptyReason } from '../shared/circuit/layout'
 import { drawingFindings } from '../shared/print/drawingFindings'
 import { pageSetToHtml } from '../shared/print/html'
 import type { PartImages } from '../shared/print/picture'
@@ -18,6 +19,7 @@ import {
   usedPictureParts,
   withDataUris
 } from '../shared/print/exportSet'
+import { cannotOpenLibrary, listingError } from '../cli/libraryContext'
 import { LIBRARY_SUBDIRS } from './settings'
 import { libraryPictures } from './libraryPictures'
 import { imageDataUrl } from './partsImages'
@@ -40,7 +42,7 @@ export interface HeadlessExportResult {
 /**
  * Export one file. `settingsLibrary` is the app's configured library, used when
  * the request names none. Throws on an unreadable or non-harness input, and on a
- * PLC schematic with nothing to draw; a missing library only means no pictures
+ * PLC schematic with nothing to draw or symbols that cannot be read; a missing library only means no pictures
  * (or plain boxes for the symbols) and no logo, as in the app.
  */
 export async function runHeadlessExport(
@@ -69,6 +71,8 @@ export async function runHeadlessExport(
   if (libDir && circuit) {
     // A schematic shows no part pictures, but takes its symbols from the records.
     const { parts, errors } = await listParts(libDir)
+    const unlisted = listingError(errors)
+    if (unlisted !== undefined) throw new Error(cannotOpenLibrary(libDir, unlisted))
     catalog = new LibraryCatalog(parts)
     // Without these an unreadable record would only be reported as a missing one.
     warnings.push(...errors.map(({ file, error }) => `parts library: cannot read ${file}: ${error}`))
@@ -91,7 +95,7 @@ export async function runHeadlessExport(
   }
 
   const set = buildDrawingSet(doc, sheetMm(doc.drawing.sheet), { logoDataUri: logo ?? undefined }, images, catalog)
-  if (set.empty !== null) throw new Error(set.empty)
+  if (set.empty !== null) throw new Error(circuitEmptyReason(doc, 'command') ?? set.empty)
   warnings.push(...drawingFindings(doc, { images, circuit: set.circuit }).map((f) => f.message))
   const noSymbol = missingSymbolsLine(set.missingSymbols)
   if (noSymbol) warnings.push(noSymbol)

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { newLibraryPart } from '@shared/parts/librarySchema'
@@ -125,6 +125,21 @@ describe('library tools (main)', () => {
       ok: false,
       errors: [`parts library folder ${join(tmp, 'gone')} does not exist`]
     })
+  })
+
+  it('refuses a library that cannot be listed, with the reason alone', async () => {
+    const odd = join(tmp, 'odd')
+    mkdirSync(odd)
+    writeFileSync(join(odd, 'parts'), 'a file')
+    for (const [tool, args] of [
+      ['library_search', { text: 'x' }],
+      ['library_show', { partNumber: 'PIN-1' }],
+      ['library_put', { record: full(newLibraryPart('pin', 'PIN-1')) }]
+    ] as const)
+      expect(await runLibraryTool(tool, args, odd)).toEqual({
+        ok: false,
+        errors: [expect.stringMatching(new RegExp(`^cannot open parts library ${odd}: ENOTDIR`))]
+      })
   })
 
   it('checks arguments like the document tools', async () => {

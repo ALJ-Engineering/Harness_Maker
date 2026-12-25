@@ -636,7 +636,7 @@ describe('the two drawing types', () => {
         return `warning populated-without-pin: ${name}: ${all.length} terminals without a pin part (${all.join(', ')}) [connector conn-${name}]`
       }),
       ...nets,
-      'error circuit-wire-not-drawn: No sheets yet. Press Generate in Document Properties, or run the circuit-generate operation. []'
+      'error circuit-wire-not-drawn: Nothing is placed yet. Press Generate in Document Properties. []'
     ])
   })
 

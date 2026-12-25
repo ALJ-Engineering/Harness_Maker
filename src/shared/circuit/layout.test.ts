@@ -2031,12 +2031,32 @@ describe('wireEndName', () => {
 })
 
 describe('circuitEmptyReason', () => {
-  it('says why there is nothing to draw, and nothing when there is', () => {
-    const { doc } = circuitFixture()
-    expect(circuitEmptyReason(emptyDocument())).toBe('This harness has no connectors yet, so there is nothing to draw.')
-    expect(circuitEmptyReason(doc)).toBe(
-      'No sheets yet. Press Generate in Document Properties, or run the circuit-generate operation.'
-    )
+  it('says what to do about a schematic without a place, to a person at the window and to a command line or an agent', () => {
+    for (const doc of [circuitFixture().doc, emptyDocument()]) {
+      expect(circuitEmptyReason(doc)).toBe('Nothing is placed yet. Press Generate in Document Properties.')
+      expect(circuitEmptyReason(doc, 'command')).toBe('Nothing is placed yet. Run the circuit-generate operation.')
+    }
     expect(circuitEmptyReason(generated().doc)).toBeNull()
+    expect(circuitEmptyReason(generated().doc, 'command')).toBeNull()
+  })
+
+  it('has something to draw without a connector, if something is placed', () => {
+    const doc = emptyDocument()
+    doc.splices = ['s1', 's2'].map((id) => ({ id, designator: id.toUpperCase(), kind: 'butt' }))
+    doc.wires.push({
+      id: 'w1',
+      ends: [{ type: 'splice', spliceId: 's1' }, { type: 'splice', spliceId: 's2' }],
+      color: { base: 'BU' },
+      gauge: { value: 1, unit: 'mm2' }
+    })
+    doc.circuit = {
+      rails: [],
+      sheets: [{ id: 'sheet-1' }],
+      placements: doc.splices.map((s, i) => ({ ownerId: s.id, unit: 'self', sheetId: 'sheet-1', column: 2 * i, row: 0 }))
+    }
+    expect(circuitEmptyReason(doc)).toBeNull()
+    const { sheets, notDrawn } = layoutCircuit(doc)
+    expect(notDrawn).toEqual([])
+    expect(sheets).toHaveLength(1)
   })
 })

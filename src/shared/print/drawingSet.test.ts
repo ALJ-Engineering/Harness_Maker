@@ -219,7 +219,7 @@ describe('buildDrawingSet for a PLC schematic', () => {
     const { doc, catalog } = circuitFixture()
     const set = build(doc, catalog)
     expect(set.empty).toBe(circuitEmptyReason(doc))
-    expect(set.empty).toContain('No sheets yet')
+    expect(set.empty).toContain('Press Generate')
     expect(set.parts[0].pages).toEqual([])
     expect(set.drawingPages).toBe(0)
     expect(set.pageCount).toBe(set.parts[1].pages.length)

@@ -131,7 +131,7 @@ async function optionalLibrary(
   try {
     return { lib: await openLibrary(libRef.dir) }
   } catch (e) {
-    return { error: `cannot open parts library ${libRef.dir}: ${(e as Error).message}` }
+    return { error: (e as Error).message }
   }
 }
 
@@ -189,7 +189,7 @@ const applyCmd: Command = async (args, io) => {
   try {
     lib = await openLibrary(libRef.dir)
   } catch (e) {
-    return fail([`cannot open parts library ${libRef.dir}: ${(e as Error).message}`])
+    return fail([(e as Error).message])
   }
   const r = await applyOps(file, ops, lib, { create: p.flags.get('create') === true })
   if (!r.ok) return fail(r.errors)
@@ -306,6 +306,11 @@ const libraryCmd: Command = async (args, io) => {
   const libRef = await libraryFor(p, io)
   if (!libRef) return refuse(json, io, [NO_LIBRARY])
   if (!libRef.exists) return refuse(json, io, [missingLibrary(libRef.dir)])
+  try {
+    await openLibrary(libRef.dir)
+  } catch (e) {
+    return refuse(json, io, [(e as Error).message])
+  }
   const [arg] = p.positional
   if (sub === 'put') {
     const r = await libraryPut(libRef.dir, arg, {

@@ -211,6 +211,13 @@ describe('a PLC schematic', () => {
     expect(none.notes).toEqual(['no parts library folder is set; every device counts as one box'])
   })
 
+  it('check tells an agent the operation that lays it out', async () => {
+    open(circuitFixture().doc)
+    const { findings } = ok(await call('check', {}, withPlc()))
+    const said = findings.filter((f: { ruleId: string }) => f.ruleId === 'circuit-wire-not-drawn')
+    expect(said.map((f: { message: string }) => f.message)).toEqual(['Nothing is placed yet. Run the circuit-generate operation.'])
+  })
+
   it('get_document of a formboard is as it was, and does not list the library', async () => {
     const { doc } = generatedFixture()
     delete doc.drawing.type

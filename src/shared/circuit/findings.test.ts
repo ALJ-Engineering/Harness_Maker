@@ -387,7 +387,7 @@ describe('circuitFindings, one line per problem', () => {
   it('is a single line when nothing is placed, and none without wires', () => {
     const { doc, catalog } = circuitFixture()
     const none = (d: HarnessDocument): string[] => linesOf(d, layoutCircuit(d, catalog))
-    const generate = 'No sheets yet. Press Generate in Document Properties, or run the circuit-generate operation.'
+    const generate = 'Nothing is placed yet. Press Generate in Document Properties.'
     expect(none(doc)).toEqual([`error wire-not-drawn: ${generate}`])
     // Also with a fault that is a line of its own once there is a layout.
     const split = structuredClone(doc)
@@ -395,6 +395,10 @@ describe('circuitFindings, one line per problem', () => {
     expect(none(split)).toEqual([`error wire-not-drawn: ${generate}`])
     expect(none({ ...doc, wires: [] })).toEqual([])
     expect(none(emptyDocument())).toEqual([])
+    // A command line and an agent have no window.
+    expect(drawingFindings(doc, { catalog, reader: 'command' }).map((f) => f.message)).toEqual([
+      'Nothing is placed yet. Run the circuit-generate operation.'
+    ])
   })
 
   it('has one conflict for a unit off the sheet, and for a junction in the cell of a device', () => {

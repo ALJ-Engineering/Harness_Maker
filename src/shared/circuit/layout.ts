@@ -72,12 +72,14 @@ export interface CircuitResult {
   missingSymbols: string[] // part numbers without a record
 }
 
-/** Null when there is something to draw, else the text shown in the app and used to refuse an export. */
-export function circuitEmptyReason(doc: HarnessDocument): string | null {
-  if (!doc.connectors.length) return 'This harness has no connectors yet, so there is nothing to draw.'
-  if (!doc.circuit?.placements.length)
-    return 'No sheets yet. Press Generate in Document Properties, or run the circuit-generate operation.'
-  return null
+/** Who is told what to do: a person at the window of the app, or a command line or an agent. */
+export type Reader = 'window' | 'command'
+
+/** Null when something is placed, else what to do about it: shown, or the refusal of an export. */
+export function circuitEmptyReason(doc: HarnessDocument, reader: Reader = 'window'): string | null {
+  if (doc.circuit?.placements.length) return null
+  const how = reader === 'window' ? 'Press Generate in Document Properties.' : 'Run the circuit-generate operation.'
+  return `Nothing is placed yet. ${how}`
 }
 
 /**

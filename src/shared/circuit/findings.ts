@@ -6,7 +6,7 @@ import { computeNets } from '../model/nets'
 import { sharing, withOwnWireIds } from '../model/sameIds'
 import type { HarnessDocument, Id, Rail, Wire } from '../model/schema'
 import { bodyOf } from '../print/names'
-import { circuitEmptyReason, wireEndName, type CircuitResult } from './layout'
+import { circuitEmptyReason, wireEndName, type CircuitResult, type Reader } from './layout'
 import { sameIdFindings } from './sameIds'
 import { CONTACT_SYMBOLS, OPERATED_SYMBOLS } from './symbols/pins'
 import { listed } from './texts'
@@ -32,14 +32,14 @@ const finding = (rule: string, severity: Severity, message: string, refs: Entity
 /** Without those that are the same as one before. */
 const once = <T>(list: T[]): T[] => [...new Map(list.map((item) => [JSON.stringify(item), item])).values()]
 
-export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Finding[] {
+export function circuitFindings(doc: HarnessDocument, result: CircuitResult, reader?: Reader): Finding[] {
   const title = (wire: Wire): string => {
     const [from, to] = wire.ends.map((ep) => wireEndName(doc, ep))
     return wireTitle({ name: result.wire.name(wire), from, to })
   }
   const sameIds = sameIdFindings(doc, title)
   // Before there is a layout every wire would be a line, and none of them says what to do.
-  const empty = circuitEmptyReason(doc)
+  const empty = circuitEmptyReason(doc, reader)
   if (empty !== null) return [...sameIds, ...(doc.wires.length ? [finding('wire-not-drawn', 'error', empty, [])] : [])]
   return [
     ...sameIds,
