@@ -2,6 +2,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
+import { circuitFixture } from '../circuit/fixture'
+import { planGenerate } from '../circuit/generate'
+import { layoutCircuit } from '../circuit/layout'
+import { buildCircuitPages, circuitPageCount } from '../circuit/pages'
+import { resolveUnits } from '../circuit/units'
 import { buildDrawingSet, pictureInfoLine, warningsCentre } from './drawingSet'
 import { pageSetToHtml } from './html'
 import { demoDocument } from '../model/document'
@@ -115,8 +120,9 @@ describe('part pictures in the set', () => {
  *
  * The renderer is themed with a custom-property layer (`index.css`:
  * `--ink`, `--panel-bg`, …). The printed sheet is white paper and the PDF is a
- * manufacturing drawing, so `src/shared/print/` and `src/shared/export/` are
- * deliberately outside that layer and must emit literal colours only.
+ * manufacturing drawing, so `src/shared/print/`, `src/shared/export/` and
+ * `src/shared/circuit/` are deliberately outside that layer and must emit
+ * literal colours only.
  *
  * This is a guard, not a style preference, because a leak is SILENT. The hidden
  * print window (`src/main/pdf.ts`) defines no custom properties at all, so an
@@ -131,7 +137,7 @@ describe('part pictures in the set', () => {
  * Nothing else notices either case: with both sabotages in place
  * `scripts/check-pdf-scale.mjs` still measured the 100 mm bar at 1181.000 px and
  * every other test in `src/shared/print/` still passed. The scale check measures
- * geometry; a colour is invisible to it. These two tests are the only thing
+ * geometry; a colour is invisible to it. These three tests are the only thing
  * standing between a theme token and a manufacturing drawing with a missing
  * line, so they are deliberately blunt — do not weaken them, and do not write
  * `var(--` in a PRODUCTION file in these folders, not even inside a comment.
@@ -188,13 +194,29 @@ describe('no theme token reaches the print path', () => {
     }
   })
 
-  it('no source file under print/ or export/ mentions a var(--token)', () => {
+  it('no page of the PLC schematic contains a var(--token)', () => {
+    // Without the coil the set also has a page of wires that are not drawn.
+    const { doc: circuit, catalog } = circuitFixture()
+    const edit = planGenerate(circuit, resolveUnits(circuit, catalog))
+    if ('error' in edit) throw new Error(edit.error)
+    edit.apply!(circuit)
+    circuit.circuit!.placements = circuit.circuit!.placements.filter((p) => p.unit !== 'coil')
+    const result = layoutCircuit(circuit, catalog)
+    const pages = buildCircuitPages(circuit, result, { logoDataUri: 'data:image/png;base64,AAAA' }, circuitPageCount(result))
+    expect(pages.map((p) => p.section)).toEqual([...Array<string>(4).fill('PLC schematic'), 'Not drawn'])
+
+    for (const page of pages) expect(page.svg, `${page.id} emits a var()`).not.toContain('var(')
+    const html = pageSetToHtml({ sheet: sheetMm({ paper: 'A3', orientation: 'landscape' }), pages }, 'guard')
+    expect(html, 'the print HTML of the schematic emits a var()').not.toContain('var(')
+  })
+
+  it('no source file under print/, export/ or circuit/ mentions a var(--token)', () => {
     // The rendered check above can only cover what this fixture draws, and the
     // demo document has no sleeving, twists, labels, branch points or bundles —
     // so several drawing-group colour sites are never reached by it. A source
     // scan covers every branch, including the ones no fixture executes.
     const printDir = dirname(fileURLToPath(import.meta.url))
-    const roots = [printDir, join(printDir, '..', 'export')]
+    const roots = [printDir, join(printDir, '..', 'export'), join(printDir, '..', 'circuit')]
     const files: string[] = []
     const walk = (dir: string): void => {
       for (const name of readdirSync(dir)) {
@@ -208,20 +230,22 @@ describe('no theme token reaches the print path', () => {
     for (const r of roots) walk(r)
 
     // Guard the scan itself: a walk that found nothing — a renamed folder, a
-    // broken recursion — would pass the real assertion silently. 16 production
-    // files today (12 under print/, 4 under export/); the floor is loose enough
-    // to survive a deletion and tight enough to catch a walk that found one
-    // folder or none. The named files are the two biggest colour emitters.
-    expect(files.length).toBeGreaterThanOrEqual(14)
+    // broken recursion — would pass the real assertion silently. 39 production
+    // files today (17 under print/, 3 under export/, 19 under circuit/); the
+    // floor is loose enough to survive a deletion and tight enough to catch a walk
+    // that missed a folder. The named files are the biggest colour emitters.
+    expect(files.length).toBeGreaterThanOrEqual(37)
     expect(files.some((f) => f.endsWith('titleBlock.ts'))).toBe(true)
-    expect(files.some((f) => f.endsWith('tables.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith(join('print', 'tables.ts')))).toBe(true)
     expect(files.some((f) => f.endsWith('svg.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith(join('circuit', 'pages.ts')))).toBe(true)
+    expect(files.some((f) => f.endsWith(join('symbols', 'art.ts')))).toBe(true)
 
     // `var(` rather than `var(--`, for the same whitespace reason as above —
     // and these folders contain no `var(` of any kind today, so it costs
     // nothing to be blunt.
     const offenders = files.filter((f) => readFileSync(f, 'utf8').includes('var('))
-    expect(offenders, 'these print/export sources reference a CSS theme token').toEqual([])
+    expect(offenders, 'these print/export/circuit sources reference a CSS theme token').toEqual([])
   })
 })
 
