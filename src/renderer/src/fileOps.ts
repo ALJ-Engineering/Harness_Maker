@@ -8,7 +8,7 @@ import { buildDrawingSet, type DrawingSetOutput } from '@shared/print/drawingSet
 import { pageSetToHtml } from '@shared/print/html'
 import { sheetMm } from '@shared/print/sheet'
 import { isCircuit } from '@shared/model/circuitLayout'
-import type { CircuitResult } from '@shared/circuit/layout'
+import type { CircuitDrawing } from '@shared/circuit/layout'
 import type { CircuitCatalog } from '@shared/circuit/units'
 import type { PartImages } from '@shared/print/picture'
 import {
@@ -49,17 +49,17 @@ export { skippedPictureLine, usedPictureParts, withDataUris }
  * logo of its own.
  *
  * `catalog` is the parts library a PLC schematic takes its symbols from; without
- * it every device is a plain box. `circuit` is its layout, if that was already
- * computed.
+ * it every device is a plain box. Give one whose layout was already computed with
+ * that layout.
  */
 export function buildExport(
-  doc: HarnessDocument,
+  given: HarnessDocument | CircuitDrawing,
   images: PartImages = {},
   branding: PrintBranding = {},
-  catalog?: CircuitCatalog,
-  circuit?: CircuitResult
+  catalog?: CircuitCatalog
 ): DrawingSetOutput {
-  return buildDrawingSet(doc, sheetMm(doc.drawing.sheet), branding, images, catalog, circuit)
+  const { drawing } = 'layout' in given ? given.doc : given
+  return buildDrawingSet(given, sheetMm(drawing.sheet), branding, images, catalog)
 }
 
 /**

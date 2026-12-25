@@ -160,9 +160,12 @@ describe('buildDrawingSet for a PLC schematic', () => {
   it('draws a layout that was already computed, and does not compute another', () => {
     const { doc, catalog } = generatedFixture()
     const layout = layoutCircuit(doc, catalog)
-    const set = buildDrawingSet(doc, A4, {}, {}, undefined, layout)
+    const set = buildDrawingSet({ doc, layout }, A4, {})
     expect(set.circuit).toBe(layout)
     expect(set.parts).toEqual(build(doc, catalog).parts)
+    // Only as a pair, so that it cannot be that of another document.
+    // @ts-expect-error there is no argument for a layout alone
+    expect(buildDrawingSet(doc, A4, {}, {}, catalog, layout).circuit).not.toBe(layout)
   })
 
   it('has as many pages as counted beforehand', () => {

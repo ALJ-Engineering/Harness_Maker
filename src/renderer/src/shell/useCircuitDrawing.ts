@@ -1,14 +1,8 @@
 import { useDeferredValue, useMemo } from 'react'
-import { layoutCircuit, type CircuitResult } from '@shared/circuit/layout'
+import { layoutCircuit, type CircuitDrawing } from '@shared/circuit/layout'
 import type { CircuitCatalog } from '@shared/circuit/units'
 import { isCircuit } from '@shared/model/circuitLayout'
 import type { HarnessDocument } from '@shared/model/schema'
-
-/** A PLC schematic and its layout, always of the same document. */
-export interface CircuitDrawing {
-  doc: HarnessDocument
-  layout: CircuitResult
-}
 
 /**
  * The layout of the open document, computed once for everything that shows it;

@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { circuitEmptyReason } from '@shared/circuit/layout'
+import { circuitEmptyReason, type CircuitDrawing } from '@shared/circuit/layout'
 import { buildCircuitPage, circuitPageTitles } from '@shared/circuit/pages'
 import { circuitSetPageCount } from '@shared/print/drawingSet'
 import type { PrintBranding } from '@shared/print/titleBlock'
-import type { CircuitDrawing } from './useCircuitDrawing'
 
 /** Times the size at which the whole sheet fits. */
 export const ZOOM = { min: 0.5, max: 4, step: 1.25 }

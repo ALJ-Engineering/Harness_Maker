@@ -23,7 +23,7 @@
  */
 import type { DrawingType, HarnessDocument, Id } from '../model/schema'
 import { circuitFindings } from '../circuit/findings'
-import { circuitEmptyReason, layoutCircuit, type CircuitResult } from '../circuit/layout'
+import { circuitEmptyReason, layoutCircuit, type CircuitDrawing, type CircuitResult } from '../circuit/layout'
 import { buildCircuitPages, circuitPageCount } from '../circuit/pages'
 import type { CircuitCatalog } from '../circuit/units'
 import { wireTitle } from '../circuit/wireNames'
@@ -212,22 +212,22 @@ export function circuitSetPageCount(doc: HarnessDocument, circuit: CircuitResult
  * Table → Cutlist, with consistent `Page N of M` / `<section> i of k` numbering
  * running across both parts. `drawing.type` decides what the drawing is, here
  * and nowhere else: a PLC schematic takes its symbols from `catalog`, and uses
- * neither `drawingSheet` nor `images`. `circuit` is its layout, if that was
- * already computed.
+ * neither `drawingSheet` nor `images`. Give one whose layout was already
+ * computed with that layout.
  */
 export function buildDrawingSet(
-  doc: HarnessDocument,
+  given: HarnessDocument | CircuitDrawing,
   drawingSheet: SheetMm,
   branding: PrintBranding,
   images: PartImages = {},
-  catalog?: CircuitCatalog,
-  circuit?: CircuitResult
+  catalog?: CircuitCatalog
 ): DrawingSetOutput {
+  const { doc, layout } = 'layout' in given ? given : { doc: given, layout: undefined }
   const tb = doc.drawing.titleBlock
   const docSheet = sheetMm(DOCUMENT_PAGE_SHEET)
 
   const drawing = isCircuit(doc)
-    ? circuitDrawing(doc, branding, circuit ?? layoutCircuit(doc, catalog))
+    ? circuitDrawing(doc, branding, layout ?? layoutCircuit(doc, catalog))
     : formboardDrawing(doc, drawingSheet, branding, images)
 
   const sectionPlans = sectionPlansOf(doc, branding)

@@ -30,7 +30,7 @@ describe('CircuitPane', () => {
   it('has a tab for each sheet, and shows the page as it is printed', () => {
     const { doc, catalog } = generatedFixture()
     const { sheets } = doc.circuit!
-    const printed = buildExport(doc, {}, {}, catalog).parts[0].pages
+    const printed = buildExport(drawingOf(doc, catalog)).parts[0].pages
     const html = pane(doc, catalog, sheets[1].id)
     expect(tabs(html)).toHaveLength(4)
     expect(tabs(html)).toContain('2 Inputs A1')

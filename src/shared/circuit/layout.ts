@@ -72,6 +72,12 @@ export interface CircuitResult {
   missingSymbols: string[] // part numbers without a record
 }
 
+/** A PLC schematic and its layout, always of the same document. */
+export interface CircuitDrawing {
+  doc: HarnessDocument
+  layout: CircuitResult
+}
+
 /** Who is told what to do: a person at the window of the app, or a command line or an agent. */
 export type Reader = 'window' | 'command'
 

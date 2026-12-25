@@ -43,7 +43,7 @@ const printedList = ({ parts }: DrawingSetOutput): string =>
 function everything(doc: HarnessDocument): { result: CircuitResult; set: DrawingSetOutput } {
   const result = layoutCircuit(doc, catalog)
   runDrc(doc, catalog)
-  return { result, set: buildDrawingSet(doc, sheetMm(doc.drawing.sheet), {}, {}, catalog, result) }
+  return { result, set: buildDrawingSet({ doc, layout: result }, sheetMm(doc.drawing.sheet), {}) }
 }
 
 /** What is left out, after a check that it is on paper too and that the rest is drawn. */

@@ -274,9 +274,9 @@ export function AppShell(): React.JSX.Element {
   // on a large harness. Always the document's own sheet: there is no per-export
   // paper choice any more (the sheet is fixed on the formboard).
   const toExport = useMemo(() => {
-    const printed = isCircuit(doc) ? drawing?.doc : doc
+    const printed = isCircuit(doc) ? drawing : doc
     if (!exportDlg || !printed) return null
-    return exportSummary(buildExport(printed, parts.images, branding, drcCatalog, drawing?.layout), printFindings)
+    return exportSummary(buildExport(printed, parts.images, branding, drcCatalog), printFindings)
   }, [exportDlg, doc, drawing, parts.images, branding, drcCatalog, printFindings])
   // Dismissed findings stay hidden until Reset; ones that resolve (vanish from
   // `findings` on the next recompute) simply stop being shown — their stale key
