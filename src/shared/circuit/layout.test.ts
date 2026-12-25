@@ -469,10 +469,34 @@ describe('layoutCircuit on the generated fixture', () => {
   it('names each rail, the sheets before and after, and the splice at each joint', () => {
     const p24 = doc.circuit!.rails.find((r) => r.name === '+24 V')!.id
     const l1 = doc.circuit!.rails.find((r) => r.name === 'L1')!.id
-    expect(textsOf(supply, `rail:${l1}`)).toEqual(['L1'])
+    expect(textsOf(supply, `rail:${l1}`)).toEqual(['L1', 'XL1'])
     expect(textsOf(supply, `rail:${p24}`)).toEqual(['+24 V', '2.0 ▸', 'XP1'])
     expect(textsOf(inputs, `rail:${p24}`)).toEqual(['+24 V', '◂ 1.9', '3.0 ▸', 'XP2', 'XP2'])
     expect(textsOf(other, `rail:${p24}`)).toEqual(['+24 V', '◂ 3.9', 'XP2', 'XP2'])
+  })
+
+  it('names the only splice of a rail beside its name, on every sheet with that rail', () => {
+    const rail = (name: string) => doc.circuit!.rails.find((r) => r.name === name)!
+    const at = (sheets: SheetLayout[], id: string): string[][] =>
+      sheets.filter((s) => s.rails.some((r) => r.rail.id === id)).map((s) => textsOf(s, `rail:${id}`))
+    expect(at(result.sheets, rail('0 V').id)).toEqual([
+      ['0 V', 'XM1', '2.0 ▸'],
+      ['0 V', 'XM1', '◂ 1.9', '3.0 ▸'],
+      ['0 V', 'XM1', '◂ 2.9', '4.0 ▸'],
+      ['0 V', 'XM1', '◂ 3.9']
+    ])
+    for (const sheet of result.sheets)
+      for (const { rail: r } of sheet.rails.filter((s) => s.rail.spliceIds.length === 1)) {
+        const [name, splice] = sheet.texts.filter((t) => t.of === `rail:${r.id}`)
+        const gap = splice.box.x - (name.box.x + name.box.w)
+        expect(gap, r.name).toBeGreaterThan(0.5)
+        expect(gap, r.name).toBeLessThan(4)
+      }
+
+    // One name is enough when the rail is called like its splice.
+    const same = structuredClone(doc)
+    same.circuit!.rails.find((r) => r.name === 'L1')!.name = 'XL1'
+    expect(textsOf(layoutCircuit(same, catalog).sheets[0], `rail:${rail('L1').id}`)).toEqual(['XL1'])
   })
 
   it('lists where the contacts of a coil are, and at each contact where the coil is', () => {
