@@ -4,6 +4,7 @@ import type { HarnessDocument, Label, Vec2, Wire, WireColor } from '../model/sch
 import { computeCutList } from '../export/bom'
 import { emptyDocument } from '../model/document'
 import { pruneCircuitLayout } from '../model/circuitLayout'
+import { parseDocumentWithNotes, serializeDocument } from '../model/serialize'
 import type { Rect } from '../print/sheet'
 import { wiringTable } from '../print/tableData'
 import { LibraryCatalog } from '../parts/catalog'
@@ -582,6 +583,14 @@ describe('layoutCircuit on the generated fixture', () => {
     expect(textsOf(moved.sheets[2], 'table:conn-K1')).toContain('aux 4.7')
   })
 
+  it('follows a coil that moves, at every contact', () => {
+    const moved = layoutCircuit(move(doc, catalog, 'K1.coil', [4, 7, 0]), catalog)
+    expect(textsOf(moved.sheets[0], 'unit:conn-K1:main')).toContain('4.7')
+    expect(textsOf(moved.sheets[3], 'unit:conn-K1:aux')).toContain('4.7')
+    expect(moved.sheets.map((s) => s.tables.length)).toEqual([0, 0, 0, 1])
+    expect(moved.sheets[3].tables[0].rows.map((r) => r.ref)).toEqual(['1.1', '4.0'])
+  })
+
   it('names the device and every pin, and refers a later unit to the first', () => {
     expect(textsOf(supply, 'unit:conn-Q1:main').sort()).toEqual(['-Q1', '1', '2', '3', '4', '5', '6'])
     expect(textsOf(supply, 'unit:conn-A1:supply').sort()).toEqual(['-A1', '0V', '24V'])
@@ -731,6 +740,21 @@ describe('layoutCircuit on the generated fixture', () => {
       'EX-SENSOR',
       'EX-LAMP'
     ])
+  })
+
+  it('opens a finished layout without a library, and has it back with the library', () => {
+    const text = serializeDocument(doc)
+    const { doc: opened, migrated } = parseDocumentWithNotes(text)
+    expect(migrated).toEqual([])
+    const units = layoutCircuit(opened).sheets.flatMap((s) => s.units.map((u) => u.unit))
+    const boxes = units.filter((u) => u.ownerId.startsWith('conn-'))
+    expect(new Set(boxes.map((u) => u.symbol))).toEqual(new Set(['box']))
+    expect(boxes).toHaveLength(new Set(boxes.map((u) => u.ownerId)).size)
+    expect(planGenerate(opened, resolveUnits(opened))).toEqual({
+      error: expect.stringMatching(/^Generate stopped: the library no longer describes /)
+    })
+    expect(serializeDocument(opened)).toBe(text)
+    expect(layoutCircuit(opened, catalog).sheets).toEqual(result.sheets)
   })
 
   it('draws no wire to a place that two terminals share, and says why', () => {
