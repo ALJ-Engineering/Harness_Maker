@@ -8,7 +8,7 @@ library** (760 tests, 43 files, branch `feature/parts-library`, after its final-
 and on 2026-10-16 for the **dark shell** (820 tests, 46 files, branch `feature/dark-shell`:
 the CSS token layer, `shell/` — `AppShell` + `HarnessPane` + floating chrome — and theme-aware
 wire colours; see "Theming" below), and on 2026-12-25 for the **PLC schematic**
-(2086 tests, 114 files, branch `feature/plc-schematic`: a second kind of drawing, see "PLC schematic" at the end).
+(2089 tests, 114 files, branch `feature/plc-schematic`: a second kind of drawing, see "PLC schematic" at the end).
 This is the **durable code
 map**: how the app works and where things live. For intent/rationale, read `docs/harness-editor-spec.md`.
 Update this file only when the architecture itself changes._
@@ -586,7 +586,7 @@ listed before the wires that are not drawn because of it), `circuit-cell-conflic
 `circuit-contact-without-coil`, `circuit-wire-number-taken` (a marker or a cable named like the number of a wire),
 `circuit-same-name` (two cables or two rails), `circuit-rail-without-name`.
 
-## Test coverage map (2086 tests, 114 files — `feature/dark-shell` added
+## Test coverage map (2089 tests, 114 files — `feature/dark-shell` added
 `flow/screenColors.test.ts`, `shell/stats.test.ts` and `shell/drcJump.test.ts` and grew
 `store.test.ts` (pane state) and `main/settings.test.ts` (theme), and added the print-path theme guard to
 `print/drawingSet.test.ts`; the dot bodies + pictures wave added
@@ -616,7 +616,7 @@ case for `datasheetPath`),
 `imageSize`/`bodyParts`/`nets`/`catalog` (grew for `LibraryCatalog`)/`nearestBody`,
 `settings`/`sheet` (grew: `partsLibraryDir` parses, an old file's `partsImageDir` is ignored,
 `imageDirOf`).
-(Totals last re-measured 2026-12-25 on `feature/plc-schematic`: **2086 tests, 114 files**.
+(Totals last re-measured 2026-12-25 on `feature/plc-schematic`: **2089 tests, 114 files**.
 Re-run `vitest --reporter=json` for a precise per-file breakdown.)
 
 **Known order-dependent test, PRE-EXISTING and out of scope for the dark shell:** `grid view
