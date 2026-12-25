@@ -109,6 +109,10 @@ export class LabelWriter {
     const label = this.all.label(wire)
     const core = this.all.core(wire)
     this.scene.release(arrow)
+    const title = this.all.title(wire)
+    if (!arrow.open) this.crowded.push(`The arrow of wire ${title} is on a symbol or off the sheet.`)
+    for (const other of arrow.under)
+      this.crowded.push(`The arrows of wires ${title} and ${this.all.title(other)} lie on each other.`)
     const { rect, rotated, grows } = block
     for (const max of [Infinity, rotated ? rect.h : rect.w, 34]) {
       const lines = [stub.text, ...wrap(label, WIRE_SIZE, max), ...(core === null ? [] : [core])]
@@ -120,7 +124,7 @@ export class LabelWriter {
       return
     }
     this.scene.addTexts([textLine(block, 0, stub.text, WIRE_SIZE, of)])
-    if (!arrow.fits) this.crowded.push(`No room for the arrow of wire ${this.all.title(wire)}.`)
+    if (!arrow.fits) this.crowded.push(`No room for the arrow of wire ${title}.`)
     for (const text of core === null ? [label] : [label, core]) this.write(wire, text, runsOf(points))
   }
 

@@ -1,4 +1,5 @@
-import type { Rail, Vec2, Wire } from '../model/schema'
+import type { Id, Rail, Vec2, Wire } from '../model/schema'
+import type { Rect } from '../print/sheet'
 import { CELLS_X, CELLS_Y, COL_W, COLS, GRID, ROW_H, ROWS } from './grid'
 import type { DrawnWire } from './layout'
 import type { Blocked, RoutePin, RouteRequest } from './route'
@@ -7,12 +8,13 @@ import {
   grow,
   near,
   polyline,
-  railLine,
   samePoint,
   Scene,
+  segmentsOf,
   span,
   STEP,
   unitStep,
+  type Obstacle,
   type PlacedSymbol
 } from './scene'
 import { thickness, widthMm, WIRE_SIZE, type Block, type PlacedText } from './texts'
@@ -82,7 +84,8 @@ function arrowBlocks(points: Vec2[], w: number, h: number): Block[] {
 /**
  * The lines an arrow can take out of a pin: straight, or straight and then to a
  * side if the pin has other wires. The short straight ones fit between two pins
- * that face each other.
+ * that face each other. Where a line has a middle point, the pin's other wires
+ * may turn off up to there.
  */
 function arrowShapes(pin: PinEnd, alone: boolean): Vec2[][] {
   const dirs = pin.dir === 'any' ? (['right', 'left', 'down', 'up'] as const) : [pin.dir]
@@ -99,30 +102,65 @@ function arrowShapes(pin: PinEnd, alone: boolean): Vec2[][] {
       )
     )
   )
-  return [...(pin.dir === 'any' ? straight(2 * GRID) : []), ...bent, ...straight(GRID)]
+  if (pin.dir === 'any') return [...straight(2 * GRID), ...bent, ...straight(GRID)]
+  // From a pin with one way out the others turn off, and the arrow goes on.
+  const onwards = straight(2 * GRID).map(([start, tip]) => [start, from(start, STEP[pin.dir as 'up'], GRID), tip])
+  return [...bent, ...onwards, ...straight(GRID)]
 }
+
+/** The last piece of an arrow, without the point where it starts. */
+function lastPiece(points: Vec2[]): Rect {
+  const [knee, tip] = [points.at(-2)!, points.at(-1)!]
+  return span(from(knee, unitStep(knee, tip), 1), tip)
+}
+
+/** True if one of two arrows of a terminal runs over the last piece of the other. */
+const onEachOther = (a: Vec2[], b: Vec2[]): boolean =>
+  segmentsOf(a).some(([p, q]) => near(span(p, q), lastPiece(b), 1e-6)) ||
+  segmentsOf(b).some(([p, q]) => near(span(p, q), lastPiece(a), 1e-6))
 
 export interface PlacedArrow {
   stub: Stub
   points: Vec2[]
   /** The first line names the far end; the wire's label goes under it. */
   block: Block
+  /** False if the text has no place of its own. */
   fits: boolean
+  /** False if the line is on another symbol or off the sheet. */
+  open: boolean
+  /** Other wires of its terminal whose arrows it lies on. */
+  under: Wire[]
 }
 
-/** Every arrow with its text, chosen before the wires are routed so that these leave them alone. */
+/** Why a wire has no arrow: what it would touch at one of its ends. */
+export interface Dropped {
+  at: Stub['at']
+  touches: string // as in `Obstacle`
+  /** The other wires in its way. Without one of them it may have room. */
+  behind: Id[]
+}
+
+/**
+ * Every arrow with its text, chosen before the wires are routed so that these
+ * leave them alone. `stubs` are in document order. An arrow never touches one of
+ * another terminal, not even that of its own wire: the later wire gives way, and
+ * if it has no other way to go it is `dropped`, at both ends.
+ */
 export function placeArrows(
-  all: Whole,
+  words: Pick<Whole, 'usual' | 'core'>,
   stubs: Stub[],
   lines: RouteRequest[],
   symbols: PlacedSymbol[],
   symbolTexts: PlacedText[],
   rails: { rail: Rail; y: number }[]
-): PlacedArrow[] {
+): { arrows: PlacedArrow[]; dropped: Map<Id, Dropped> } {
   const scene = new Scene()
   for (const s of symbols) scene.addSymbol(s)
   scene.addTexts(symbolTexts)
-  for (const { rail, y } of rails) scene.addLine(railLine(y), `rail:${rail.id}`)
+  for (const { rail, y } of rails) scene.addRail(rail.id, y)
+
+  const of = (stub: Stub): string => `wire:${stub.wire.id}`
+  const keyOf = (stub: Stub): string => ('key' in stub.at ? stub.at.key : of(stub))
 
   // The way each routed wire is likely to leave its pins.
   const uses = new Map<string, number>()
@@ -137,22 +175,24 @@ export function placeArrows(
       const direct =
         samePoint(unitStep(pin, far), d) && !symbols.some((s) => near(span(from(pin, d, 2.5), from(far, d, -2.5)), s.area))
       const keys = direct ? pins.map((p) => p.key) : [pin.key]
-      scene.addLine([pin, direct ? far : from(pin, d, 7.5)], `wire:${wireId}`, keys, true)
+      scene.addLine([pin, direct ? far : from(pin, d, 7.5)], `wire:${wireId}`, { keys, likely: true })
     }
   }
-  // The least each arrow needs.
+  // The least each arrow needs. It is there until the wire is dropped.
+  const exits = new Map(stubs.map((s) => [s, {}]))
   for (const stub of stubs) {
     const { at } = stub
     if ('rail' in at) continue
     use(at.key)
-    if (at.dir !== 'any') scene.addLine([at, from(at, STEP[at.dir], GRID)], `wire:${stub.wire.id}`, [at.key], true)
+    if (at.dir === 'any') continue
+    const exit = [at, from(at, STEP[at.dir], GRID)]
+    scene.addLine(exit, of(stub), { keys: [at.key], likely: true, owner: exits.get(stub) })
   }
 
   const block = (stub: Stub): { w: number; h: number } => ({
-    w: Math.max(widthMm(stub.text, WIRE_SIZE), Math.min(14, widthMm(all.usual(stub.wire), WIRE_SIZE))),
-    h: thickness(all.core(stub.wire) === null ? 2 : 3, WIRE_SIZE)
+    w: Math.max(widthMm(stub.text, WIRE_SIZE), Math.min(14, widthMm(words.usual(stub.wire), WIRE_SIZE))),
+    h: thickness(words.core(stub.wire) === null ? 2 : 3, WIRE_SIZE)
   })
-  const of = (stub: Stub): string => `wire:${stub.wire.id}`
   /** The first free place for the text of an arrow: if it can, one that leaves the lines between the columns open. */
   const room = (stub: Stub, points: Vec2[]): Block | undefined => {
     const { w, h } = block(stub)
@@ -162,57 +202,116 @@ export function placeArrows(
     return blocks.find((b) => b.rect.x >= left + 1 && b.rect.x + b.rect.w <= left + COL_W - 1) ?? blocks[0]
   }
 
-  const placed = new Map<Stub, PlacedArrow>()
-  const keyOf = (stub: Stub): string => ('key' in stub.at ? stub.at.key : of(stub))
-  const settle = (stub: Stub, points: Vec2[], found: Block | undefined): void => {
-    const { w, h } = block(stub)
-    const at = found ?? arrowBlocks(points, w, h)[0]
-    // An arrow that still touches another terminal's looks like a joint.
-    const arrow = { stub, points, block: at, fits: found !== undefined && scene.clear(points, keyOf(stub), false) }
-    // The whole block: the wire's label goes under the name.
-    scene.keep(arrow, at.rect)
-    placed.set(stub, arrow)
-  }
-  /** When no line is free: the one of another arrow of that pin, else the shortest that touches no other terminal's arrow. */
-  const poor = (stub: Stub, shapes: Vec2[][]): Vec2[] =>
-    shapes.find((s) => scene.clear(s, keyOf(stub))) ??
-    [...shapes].reverse().find((s) => scene.clear(s, keyOf(stub), false)) ??
-    shapes.at(-1)!
+  const rank = new Map([...new Set(stubs.map((s) => s.wire.id))].map((id, i) => [id, i]))
+  const rankOf = (stub: Stub): number => rank.get(stub.wire.id)!
+  const shapes = new Map(
+    stubs.map((stub) => {
+      const { at } = stub
+      return [stub, 'rail' in at ? railArrows(at) : arrowShapes(at, uses.get(at.key) === 1)]
+    })
+  )
+  /** Arrows that can only go one way are there first, and their texts come last. */
+  const oneWay = ({ at }: Stub): boolean => 'key' in at && at.dir !== 'any' && uses.get(at.key) === 1
 
-  // Arrows that can only go one way are there first. The others then choose, and the texts of the first come last.
-  const straight: [Stub, Vec2[]][] = []
-  const free: [Stub, Vec2[][]][] = []
-  for (const stub of stubs) {
-    const { at } = stub
-    const shapes = 'rail' in at ? railArrows(at) : arrowShapes(at, uses.get(at.key) === 1)
-    if ('rail' in at || at.dir === 'any' || uses.get(at.key)! > 1) free.push([stub, shapes])
-    else {
-      const points = poor(stub, shapes)
-      straight.push([stub, points])
-      scene.addLine(points, of(stub), [at.key])
+  const chosen = new Map<Stub, Vec2[]>()
+  const blocks = new Map<Stub, Block | undefined>()
+  const obstacles = (stub: Stub, points: Vec2[]): Obstacle[] =>
+    scene.obstacles(points, keyOf(stub), 'rail' in stub.at ? stub.at.rail.id : undefined)
+  const siblings = (stub: Stub): Vec2[][] =>
+    stubs.filter((s) => s !== stub && chosen.has(s) && keyOf(s) === keyOf(stub)).map((s) => chosen.get(s)!)
+
+  /** The best line that touches nothing of another terminal, or null. */
+  const choose = (stub: Stub): Vec2[] | null => {
+    const beside = siblings(stub)
+    const boxes = beside.map(polyline)
+    let best: { points: Vec2[]; marks: number } | null = null
+    for (const points of shapes.get(stub)!) {
+      if (obstacles(stub, points).length) continue
+      // Two arrows of one pin share the way to their knee and nothing more, and one is not inside the other.
+      const alone = !beside.some((o) => onEachOther(points, o))
+      const apart = !boxes.some((b) => near(lastPiece(points), b, 1e-6))
+      const open = scene.open(points) && !scene.inTheWay(points, keyOf(stub))
+      const marks =
+        (open ? 8 : 0) + (alone ? 4 : 0) + (apart ? 2 : 0) + (oneWay(stub) || room(stub, points) ? 1 : 0)
+      if (marks === 15) return points
+      // Where none is open the shortest is best, and it comes last.
+      if (!best || marks > best.marks || (!open && marks === best.marks)) best = { points, marks }
     }
+    return best && best.points
   }
-  for (const [stub, shapes] of free) {
-    const key = keyOf(stub)
-    // Two arrows of one pin share the way to their knee and nothing more.
-    const taken = [...placed.values()].filter((p) => keyOf(p.stub) === key).map((p) => polyline(p.points))
-    let points: Vec2[] | undefined
-    let found: Block | undefined
-    for (const s of shapes) {
-      const [knee, tip] = [s.at(-2)!, s.at(-1)!]
-      if (!scene.clear(s, key) || taken.some((t) => near(span(from(knee, unitStep(knee, tip), 1), tip), t, 1e-6))) continue
-      points ??= s
-      found = room(stub, s)
-      if (!found) continue
-      points = s
-      break
+
+  const dropped = new Map<Id, Dropped>()
+  const lift = (stub: Stub): void => {
+    scene.remove(stub)
+    chosen.delete(stub)
+    blocks.delete(stub)
+  }
+  const put = (stub: Stub, points: Vec2[]): void => {
+    scene.addLine(points, of(stub), { keys: [keyOf(stub)], owner: stub })
+    chosen.set(stub, points)
+    if (!oneWay(stub)) settle(stub, points)
+  }
+  /** Finds the text a place, and keeps the whole block: the wire's label goes under the name. */
+  const settle = (stub: Stub, points: Vec2[]): void => {
+    const { w, h } = block(stub)
+    const found = room(stub, points)
+    blocks.set(stub, found)
+    scene.keep(stub, (found ?? arrowBlocks(points, w, h)[0]).rect)
+  }
+
+  const queue = [...stubs.filter(oneWay), ...stubs.filter((s) => !oneWay(s))]
+  for (let stub = queue.shift(); stub; stub = queue.shift()) {
+    const { id } = stub.wire
+    if (dropped.has(id)) continue
+    const points = choose(stub)
+    if (points) {
+      put(stub, points)
+      continue
     }
-    points ??= poor(stub, shapes)
-    scene.addLine(points, of(stub), [key])
-    settle(stub, points, found ?? room(stub, points))
+    // Later wires give way, and look for another place.
+    const mine = rankOf(stub)
+    const inWay = (s: Vec2[]): Stub[] => obstacles(stub, s).map((o) => o.owner as Stub)
+    const taken = [...shapes.get(stub)!].reverse().find((s) => inWay(s).every((o) => o && rankOf(o) > mine))
+    if (taken) {
+      const later = new Set(inWay(taken))
+      later.forEach(lift)
+      put(stub, taken)
+      queue.push(...later)
+      continue
+    }
+    const firm = shapes
+      .get(stub)!
+      .flatMap((s) => obstacles(stub, s))
+      .filter((o) => !o.owner || rankOf(o.owner as Stub) <= mine)
+    const behind = new Set(firm.flatMap((o) => (o.owner && o.of !== of(stub) ? [(o.owner as Stub).wire.id] : [])))
+    dropped.set(id, { at: stub.at, touches: firm[0].of, behind: [...behind] })
+    for (const s of stubs)
+      if (s.wire.id === id) {
+        lift(s)
+        scene.remove(exits.get(s)!)
+      }
   }
-  for (const [stub, points] of straight) settle(stub, points, room(stub, points))
-  return stubs.map((s) => placed.get(s)!)
+  for (const [stub, points] of chosen) if (oneWay(stub)) settle(stub, points)
+
+  const arrows = stubs.flatMap((stub): PlacedArrow[] => {
+    const points = chosen.get(stub)
+    if (!points) return []
+    const { w, h } = block(stub)
+    const before = stubs.filter((s) => rankOf(s) < rankOf(stub) && chosen.has(s) && keyOf(s) === keyOf(stub))
+    const under = before.filter((s) => onEachOther(points, chosen.get(s)!))
+    const found = blocks.get(stub)
+    return [
+      {
+        stub,
+        points,
+        block: found ?? arrowBlocks(points, w, h)[0],
+        fits: found !== undefined,
+        open: scene.open(points),
+        under: under.map((s) => s.wire)
+      }
+    ]
+  })
+  return { arrows, dropped }
 }
 
 /** Lines from a rail to the edge of the cells, the one nearest the wire's other end first. */
@@ -230,9 +329,8 @@ function railArrows({ rail, y, near: x }: { rail: Rail; y: number; near: number 
 /** What the routed wires keep off: the arrow, and its text if that has a place of its own. */
 export function arrowBlocked({ stub: { at }, points, block, fits }: PlacedArrow): Blocked[] {
   const text = fits ? [grow(block.rect, 0.4)] : []
-  const key = 'key' in at ? at.key : undefined
   const [start, knee, tip] = points
-  if (!tip) return [{ ...span(start, knee), key }, ...text]
+  if (!tip) return [span(start, knee), ...text]
   // The pin's other wires may use the way to the knee, not what comes after it.
-  return [{ ...span(start, knee), key }, span(from(knee, unitStep(knee, tip), 1), tip), ...text]
+  return [{ ...span(start, knee), key: (at as PinEnd).key }, lastPiece(points), ...text]
 }

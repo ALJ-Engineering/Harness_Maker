@@ -1,6 +1,6 @@
-import type { Vec2 } from '../model/schema'
+import type { Id, Vec2 } from '../model/schema'
 import type { Rect } from '../print/sheet'
-import { CELLS_X, COL_W, COLS, FRAME, SHEET, TABLE_BAND } from './grid'
+import { CELLS_X, COL_W, COLS, FRAME, GRID, SHEET, TABLE_BAND } from './grid'
 import type { Blocked } from './route'
 import type { PinDir } from './symbols/pins'
 import type { PlacedText } from './texts'
@@ -45,32 +45,55 @@ export function polyline(points: Vec2[]): Rect {
 /** Where wires, rails and their texts may be. */
 const DRAWING: Rect = { x: FRAME + 0.5, y: 16, w: SHEET.wMm - 2 * FRAME - 1, h: TABLE_BAND.y - 16 }
 
-export const railLine = (y: number): Vec2[] => [
+const railLine = (y: number): Vec2[] => [
   { x: CELLS_X, y },
   { x: CELLS_X + COLS * COL_W, y }
 ]
 
-/** A placed unit and what wires and texts keep off: its rectangle, or a little room round a point. */
+/** What wires and texts keep off a placed unit: its rectangle, or a little room round a point. */
 export interface PlacedSymbol {
-  unit: ResolvedUnit
+  of: string // as in `PlacedText`
   area: Blocked
+  pins: (Vec2 & { name: string })[]
 }
 
 export const unitOf = (u: ResolvedUnit): string => `unit:${u.ownerId}:${u.key}`
 
+interface SceneLine {
+  rect: Rect
+  of: string
+  /** The terminals of an arrow, whose other wires may touch it. */
+  keys: string[]
+  /** What it belongs to, for `remove`. */
+  owner?: object
+  /** A guess at a wire still to be routed, or the least an arrow needs. */
+  likely: boolean
+}
+
+/** What an arrow may not touch. */
+export interface Obstacle {
+  of: string // `wire:<id>`, `rail:<id>` or `pin:<name>`
+  owner?: object
+}
+
 /** What is on a sheet so far, for finding room. */
 export class Scene {
   readonly texts: PlacedText[] = []
-  private readonly symbols: { rect: Rect; of: string }[] = []
-  private readonly lines: { rect: Rect; of: string; keys: string[]; likely: boolean }[] = []
+  private readonly symbols: PlacedSymbol[] = []
+  private readonly rails: { of: string; y: number }[] = []
+  private lines: SceneLine[] = []
   private readonly kept = new Map<object, Rect>()
 
-  /** `keys`: the terminals of an arrow, whose other wires may touch it. `likely`: a guess at a wire still to be routed. */
-  addLine(points: Vec2[], of: string, keys: string[] = [], likely = false): void {
-    for (const [a, b] of segmentsOf(points)) this.lines.push({ rect: span(a, b), of, keys, likely })
+  addLine(points: Vec2[], of: string, { keys = [], owner, likely = false }: Partial<SceneLine> = {}): void {
+    for (const [a, b] of segmentsOf(points)) this.lines.push({ rect: span(a, b), of, keys, owner, likely })
   }
 
-  /** Keeps a place free until `release`. */
+  addRail(id: string, y: number): void {
+    this.addLine(railLine(y), `rail:${id}`)
+    this.rails.push({ of: `rail:${id}`, y })
+  }
+
+  /** Keeps a place free until `release` or `remove`. */
   keep(owner: object, rect: Rect): void {
     this.kept.set(owner, rect)
   }
@@ -79,8 +102,14 @@ export class Scene {
     this.kept.delete(owner)
   }
 
-  addSymbol({ unit, area }: PlacedSymbol): void {
-    this.symbols.push({ rect: area, of: unitOf(unit) })
+  /** Takes away what was added for an owner. */
+  remove(owner: object): void {
+    this.release(owner)
+    this.lines = this.lines.filter((l) => l.owner !== owner)
+  }
+
+  addSymbol(symbol: PlacedSymbol): void {
+    this.symbols.push(symbol)
   }
 
   addTexts(texts: PlacedText[]): void {
@@ -92,7 +121,7 @@ export class Scene {
     const [gapX, gapY] = rotated ? [0.8, 0.08] : [0.08, 0.8]
     return (
       within(box, DRAWING) &&
-      !this.symbols.some((s) => s.of !== of && near(box, s.rect, 0.1)) &&
+      !this.symbols.some((s) => s.of !== of && near(box, s.area, 0.1)) &&
       !this.texts.some((t) => near(box, t.box, 0.15)) &&
       ![...this.kept.values()].some((r) => near(box, r, 0.15)) &&
       !this.lines.some((l) => (l.of === of ? near(box, l.rect, 0.15) : near(box, l.rect, gapX, gapY)))
@@ -103,18 +132,48 @@ export class Scene {
     return texts.every((t) => this.free(t.box, t.of, t.rotated))
   }
 
-  /** True if an arrow from a terminal touches no arrow or likely wire of another one, and no symbol but at that terminal. */
-  clear(points: Vec2[], key: string, likely = true): boolean {
-    return segmentsOf(points).every(([a, b]) => {
+  /**
+   * What the line of an arrow touches that would make it look joined: arrows of
+   * other terminals, those terminals, and rails but for the one it starts on.
+   */
+  obstacles(points: Vec2[], key: string, ownRail?: Id): Obstacle[] {
+    const [start] = points
+    return segmentsOf(points).flatMap(([a, b]): Obstacle[] => {
       const s = span(a, b)
       const touches = (r: Rect): boolean => near(s, r, 1e-6)
+      // Straight across a rail is no contact.
+      const onRail = ({ of: rail, y }: { of: string; y: number }): boolean =>
+        s.y <= y &&
+        y <= s.y + s.h &&
+        (s.h === 0 || [a, b].some((p) => p.y === y && !(rail === `rail:${ownRail}` && samePoint(p, start))))
+      return [
+        ...this.lines.filter((l) => l.keys.length > 0 && !l.likely && !l.keys.includes(key) && touches(l.rect)),
+        ...this.rails.filter(onRail),
+        ...this.symbols.flatMap((u) =>
+          u.pins
+            .filter((p) => !samePoint(p, start) && touches({ x: p.x, y: p.y, w: 0, h: 0 }))
+            .map((p) => ({ of: `pin:${p.name}` }))
+        )
+      ]
+    })
+  }
+
+  /** True if the line of an arrow is on the sheet and on no symbol but at its start. */
+  open(points: Vec2[]): boolean {
+    return segmentsOf(points).every(([a, b]) => {
+      const s = span(a, b)
+      const leaves = samePoint(a, points[0]) ? span(from(a, unitStep(a, b), GRID), b) : null
       return (
         within(s, DRAWING) &&
-        !this.lines.some((l) => l.keys.length > 0 && (likely || !l.likely) && !l.keys.includes(key) && touches(l.rect)) &&
-        !this.symbols.some(
-          ({ rect }) => touches(rect) && !(samePoint(a, points[0]) && !near(span(from(a, unitStep(a, b), 2.5), b), rect, 1e-6))
-        )
+        !this.symbols.some(({ area }) => near(s, area, 1e-6) && !(leaves && !near(leaves, area, 1e-6)))
       )
     })
+  }
+
+  /** True if the line of an arrow is where a wire of another terminal will likely be. */
+  inTheWay(points: Vec2[], key: string): boolean {
+    return segmentsOf(points).some(([a, b]) =>
+      this.lines.some((l) => l.likely && !l.keys.includes(key) && near(span(a, b), l.rect, 1e-6))
+    )
   }
 }

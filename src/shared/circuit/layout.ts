@@ -1,24 +1,23 @@
 import type { Endpoint, HarnessDocument, Id, Rail, Vec2, Wire } from '../model/schema'
 import { endpointHandleId } from '../model/endpoints'
 import type { Rect } from '../print/sheet'
-import { arrowBlocked, placeArrows, type PinEnd, type PlacedArrow, type Stub } from './arrows'
 import { unitName } from './edit'
-import { BOTTOM_RAIL_Y, CELLS_X, COL_W, COLS, ROWS, TOP_RAIL_Y, unitRect } from './grid'
+import { BOTTOM_RAIL_Y, CELLS_X, COL_W, COLS, TOP_RAIL_Y } from './grid'
 import { LabelWriter } from './labels'
-import { routeSheet, type RouteRequest } from './route'
-import { grow, near, railLine, samePoint, Scene, segmentsOf, span, unitStep, type PlacedSymbol } from './scene'
-import { CONTACT_SYMBOLS } from './symbols/pins'
+import { near, samePoint, Scene, segmentsOf, span, unitStep } from './scene'
+import { drawWires, type SheetWires } from './sheetWires'
 import { tableBand } from './tables'
 import { flat, SMALL, textLine, thickness, widthMm, WIRE_SIZE, type Block, type PlacedText } from './texts'
-import { pointTexts, unitTexts } from './unitTexts'
-import { resolveUnits, type CircuitCatalog, type CircuitUnits, type ResolvedUnit, type UnitPin } from './units'
-import { cellCorner, endOf, refOf, type Place, type Whole } from './whole'
+import { pointTexts } from './unitTexts'
+import { resolveUnits, type CircuitCatalog, type CircuitUnits, type ResolvedUnit } from './units'
+import { endOf, type Place, type Whole } from './whole'
 import { classifyWires, effectivePlacements, type WireClass } from './wires'
 
 /**
  * Everything on each sheet of the PLC schematic, as data in mm: what is printed
  * inside the frame except the title strip, the column numbers and the symbols.
- * What does not fit is still there in some form, and named in `crowded`.
+ * What does not fit is still there in some form, and named in `crowded`. Only a
+ * wire that would look joined to another terminal is left out.
  */
 
 export type { PlacedText } from './texts'
@@ -58,6 +57,7 @@ export interface CircuitResult {
   sheets: SheetLayout[]
   units: CircuitUnits
   classes: Map<Id, WireClass>
+  /** Wires with an end that is on no sheet, and those `crowded` gives a reason for. */
   notDrawn: { wireId: Id; from: string; to: string }[]
   missingSymbols: string[] // part numbers without a record
 }
@@ -70,7 +70,7 @@ export function circuitEmptyReason(doc: HarnessDocument): string | null {
   return null
 }
 
-/** A wire end as the schematic names it: `K1:A1`, a splice's or end mark's designator, `CBL1 shield`. */
+/** A wire end as the schematic names it: `K1:A1`, a splice's or end mark's designator, `CBL1 shield a`. */
 export function wireEndName(doc: HarnessDocument, ep: Endpoint): string {
   switch (ep.type) {
     case 'cavity':
@@ -82,7 +82,7 @@ export function wireEndName(doc: HarnessDocument, ep: Endpoint): string {
     case 'freeTerminal':
       return doc.freeTerminals.find((t) => t.id === ep.terminalId)?.designator ?? '?'
     case 'shield':
-      return `${doc.cables.find((c) => c.id === ep.cableId)?.name ?? '?'} shield`
+      return `${doc.cables.find((c) => c.id === ep.cableId)?.name ?? '?'} shield ${ep.end}`
   }
 }
 
@@ -150,13 +150,8 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
 
   // A link inside a rail goes to the first sheet with that rail, else to the first sheet.
   const links = sheets.map((): { wire: Wire; rail: Rail }[] => [])
-  const notDrawn: CircuitResult['notDrawn'] = []
   for (const wire of doc.wires) {
-    const kind = classes.get(wire.id)
-    if (kind === 'not-drawn' || (kind === 'rail-link' && !sheets.length)) {
-      const [a, b] = wire.ends
-      notDrawn.push({ wireId: wire.id, from: all.name(a), to: all.name(b) })
-    } else if (kind === 'rail-link') {
+    if (classes.get(wire.id) === 'rail-link' && sheets.length) {
       const rails = wire.ends.map((ep) => (units.at(ep) as { rail: Rail }).rail)
       const first = landed.findIndex((ids) => rails.some((r) => ids.has(r.id)))
       const rail = rails.find((r) => landed[first]?.has(r.id)) ?? rails[0]
@@ -164,159 +159,34 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
     }
   }
 
+  const { sheets: drawn, gone } = drawWires(all)
+  const isDrawn = ({ id }: Wire): boolean =>
+    classes.get(id) !== 'not-drawn' && !(classes.get(id) === 'rail-link' && !sheets.length) && !gone.has(id)
   return {
-    sheets: sheets.map((s, i) => layoutSheet(all, i + 1, s.title ?? '', links[i])),
+    sheets: sheets.map((s, i) => layoutSheet(all, i + 1, s.title ?? '', links[i], drawn[i])),
     units,
     classes,
-    notDrawn,
+    notDrawn: doc.wires
+      .filter((w) => !isDrawn(w))
+      .map(({ id, ends: [a, b] }) => ({ wireId: id, from: all.name(a), to: all.name(b) })),
     missingSymbols: [...new Set(units.missingRecords.map((m) => m.partNumber))]
   }
 }
 
-/** The unit a unit refers to: a contact to its coil, any other to the device's first placed one. */
-function referenceOf(all: Whole, u: ResolvedUnit): string | null {
-  const placed = all.units.list.filter((o) => o.ownerId === u.ownerId && all.places.has(o))
-  const isContact = (o: ResolvedUnit): boolean => (CONTACT_SYMBOLS as readonly string[]).includes(o.symbol)
-  const coil = placed.find((o) => o.symbol === 'coil')
-  if (coil && isContact(u)) return refOf(all.places.get(coil)!)
-  // A coil has a table of its contacts.
-  if (u.symbol === 'coil' && all.units.list.some((o) => o.ownerId === u.ownerId && isContact(o))) return null
-  return placed[0] === u ? null : refOf(all.places.get(placed[0])!)
-}
+function layoutSheet(
+  all: Whole,
+  number: number,
+  title: string,
+  links: { wire: Wire; rail: Rail }[],
+  { placed, symbols, symbolTexts, wires, arrows, crowded }: SheetWires
+): SheetLayout {
+  const rails = all.rails[number - 1].drawn
 
-function layoutSheet(all: Whole, number: number, title: string, links: { wire: Wire; rail: Rail }[]): SheetLayout {
-  const { drawn: rails, left } = all.rails[number - 1]
-  const crowded: string[] = []
-  const railY = new Map(rails.map(({ rail, y }) => [rail.id, y]))
-
-  // ── Symbols and their texts
-  const placed = all.units.list.flatMap((unit) => {
-    const place = all.places.get(unit)
-    if (place?.sheet !== number) return []
-    const corner = cellCorner(place.column, place.row)
-    return [{ unit, ...corner, rect: unitRect(unit, place.column, place.row), place }]
-  })
-  const symbolTexts: PlacedText[] = []
-  for (const { unit, x, y, rect, place } of placed) {
-    const name = unitName(unit.designator, unit.key)
-    if (place.column + unit.cols > COLS || place.row + unit.rows > ROWS) crowded.push(`${name} runs off the sheet.`)
-    if (!rect) continue
-    const { texts, fits } = unitTexts(unit, { x, y }, rect, referenceOf(all, unit))
-    symbolTexts.push(...texts)
-    if (!fits) crowded.push(`No room for the texts of ${name}.`)
-  }
-  const symbols = placed.map(({ unit, x, y, rect }): PlacedSymbol => {
-    // A point's own wires reach it; the others keep off it.
-    const [p] = unit.pins
-    return {
-      unit,
-      area: rect ?? { ...grow({ x: x + p.x, y: y + p.y, w: 0, h: 0 }, 2), key: endpointHandleId(p.endpoint!) }
-    }
-  })
-  placed.forEach((a, i) => {
-    for (const b of placed.slice(i + 1))
-      if (a.rect && b.rect && near(a.rect, b.rect))
-        crowded.push(`${unitName(a.unit.designator, a.unit.key)} and ${unitName(b.unit.designator, b.unit.key)} overlap.`)
-  })
-  for (const rail of left) {
-    const room = rail.side === 'top' ? `${TOP_RAIL_Y.length} rails at the top` : `${BOTTOM_RAIL_Y.length} at the bottom`
-    crowded.push(`Rail ${rail.name} has no line here: a sheet has room for ${room}. Its wires end in arrows.`)
-  }
-
-  // ── The wires of this sheet: lines to route, and arrows
-  const requests: { wire: Wire; request: RouteRequest; ends: (PinEnd | { rail: Rail })[] }[] = []
-  const given: Stub[] = []
-  const pinEnd = (ep: Endpoint, { place, pin }: { place: Place; pin: UnitPin }): PinEnd => {
-    const corner = cellCorner(place.column, place.row)
-    return {
-      key: endpointHandleId(ep),
-      x: corner.x + pin.x,
-      y: corner.y + pin.y,
-      dir: pin.dir,
-      cell: place.column + Math.floor(pin.x / COL_W)
-    }
-  }
-  /** What an arrow to this end says. */
-  const farText = (ep: Endpoint): string => {
-    const end = endOf(all, ep)!
-    return `${all.name(ep)} ▸ ${'rail' in end ? end.rail.name : refOf(end.place, end.pin)}`
-  }
-  for (const wire of all.doc.wires) {
-    const kind = all.classes.get(wire.id)
-    if (kind === 'not-drawn' || kind === 'rail-link') continue
-    const ends = wire.ends.map((ep) => {
-      const end = endOf(all, ep)!
-      return 'rail' in end ? end : { ...pinEnd(ep, end), sheet: end.place.sheet }
-    })
-    if (!ends.some((e) => 'sheet' in e && e.sheet === number)) continue
-    if (kind === 'cross-sheet') {
-      ends.forEach((at, i) => {
-        if ('sheet' in at && at.sheet === number)
-          given.push({ wire, part: i === 0 ? 'from' : 'to', at, text: farText(wire.ends[1 - i]) })
-      })
-      continue
-    }
-    const [a, b] = 'rail' in ends[0] ? [ends[1], ends[0]] : ends
-    const pin = a as PinEnd
-    const y = 'rail' in b ? railY.get(b.rail.id) : undefined
-    if ('rail' in b && y === undefined)
-      given.push({ wire, part: 'whole', at: pin, text: farText(wire.ends[ends.indexOf(b)]) })
-    else requests.push({ wire, ends, request: { wireId: wire.id, from: pin, to: 'rail' in b ? { railY: y! } : b } })
-  }
-
-  // ── Route. A wire that fails becomes two arrows, and then the rest is done again round them.
-  const failed = new Set<Id>()
-  let arrows: PlacedArrow[] = []
-  let routes = new Map<Id, Vec2[]>()
-  for (;;) {
-    const lines = requests.filter((r) => !failed.has(r.wire.id))
-    const stubs = [
-      ...given,
-      ...requests
-        .filter((r) => failed.has(r.wire.id))
-        .flatMap(({ wire, ends }): Stub[] => {
-          const pin = ends.find((e): e is PinEnd => 'key' in e)!
-          return ends.map((end, i) => ({
-            wire,
-            part: i === 0 ? 'from' : 'to',
-            at: 'rail' in end ? { rail: end.rail, y: railY.get(end.rail.id)!, near: pin.x } : end,
-            text: farText(wire.ends[1 - i])
-          }))
-        })
-    ]
-    arrows = placeArrows(
-      all,
-      stubs,
-      lines.map((l) => l.request),
-      symbols,
-      symbolTexts,
-      rails
-    )
-    const blocked = [...symbols.map((s) => s.area), ...arrows.flatMap(arrowBlocked)]
-    const result = routeSheet(blocked, lines.map((l) => l.request))
-    routes = result.routes
-    if (!result.failed.length) break
-    for (const id of result.failed) failed.add(id)
-  }
-  for (const { wire } of requests)
-    if (failed.has(wire.id)) crowded.push(`No free way for wire ${all.title(wire)}, so it is drawn as two arrows.`)
-
-  const wires: DrawnWire[] = [
-    ...requests.flatMap(({ wire, ends }): DrawnWire[] => {
-      const points = routes.get(wire.id)
-      if (!points) return []
-      return [{ wireId: wire.id, part: 'whole', points: 'rail' in ends[0] ? [...points].reverse() : points, arrow: false }]
-    }),
-    ...arrows.map(({ stub, points }): DrawnWire => ({ wireId: stub.wire.id, part: stub.part, points, arrow: true }))
-  ]
-  const order = new Map(all.doc.wires.map((w, i) => [w.id, i]))
-  wires.sort((a, b) => order.get(a.wireId)! - order.get(b.wireId)!)
-
-  // ── Texts, each in the room the ones before it leave
+  // Each text in the room the ones before it leave.
   const scene = new Scene()
   for (const s of symbols) scene.addSymbol(s)
   scene.addTexts(symbolTexts)
-  for (const { rail, y } of rails) scene.addLine(railLine(y), `rail:${rail.id}`)
+  for (const { rail, y } of rails) scene.addRail(rail.id, y)
   for (const w of wires) scene.addLine(w.points, `wire:${w.wireId}`)
   const labels = new LabelWriter(all, scene, crowded)
   for (const a of arrows) scene.keep(a, a.block.rect)

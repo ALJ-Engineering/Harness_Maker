@@ -57,7 +57,8 @@ export function tableBand(
       return { row, where, cells, lines: Math.max(cells[0].length, cells[1].length) }
     })
     // As many columns as it takes, each with the name on top.
-    const most = Math.floor((TABLE_BAND.h - 3 * pad) / lineH) - 1
+    const heading = wrap(`-${coil.designator}`, SMALL, width)
+    const most = Math.floor((TABLE_BAND.h - 3 * pad) / lineH) - heading.length
     const parts: (typeof list)[] = [[]]
     for (const item of list) {
       const used = parts.at(-1)!.reduce((n, i) => n + i.lines, 0)
@@ -66,7 +67,7 @@ export function tableBand(
     }
     for (const part of parts) {
       const count = part.reduce((n, i) => n + i.lines, 0)
-      const rect = take(place.column, (count + 1) * lineH + 2 * pad)
+      const rect = take(place.column, (heading.length + count) * lineH + 2 * pad)
       if (!rect) {
         const contents = part.map((i) => `${i.row.terminals} ${i.where}`).join('; ')
         crowded.push(`No room for the contacts of ${unitName(coil.designator, coil.key)}: ${contents}.`)
@@ -74,9 +75,8 @@ export function tableBand(
       }
       const line = (n: number, x: number, text: string): PlacedText =>
         textLine(flat({ x: rect.x + pad + x, y: rect.y + pad + n * lineH, w: width, h: lineH }), 0, text, SMALL, of)
-      const [tag] = wrap(`-${coil.designator}`, SMALL, width)
-      texts.push(line(0, 0, tag))
-      let n = 1
+      heading.forEach((text, i) => texts.push(line(i, 0, text)))
+      let n = heading.length
       for (const { cells, lines } of part) {
         cells.forEach((cell, c) => cell.forEach((text, i) => texts.push(line(n + i, c * (width / 2), text))))
         n += lines
