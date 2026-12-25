@@ -685,6 +685,76 @@ describe('layoutCircuit on the generated fixture', () => {
   })
 })
 
+describe('layoutCircuit, the cores of a cable', () => {
+  /** The fixture with `cores` as `[colour, name]` for CBL1, whose wires go from U1:U, V, W and PE2 to M1. */
+  const withCores = (cores: [string, string?][], motorAt?: [number, number, number]) => {
+    const { doc, catalog } = generated()
+    const next = motorAt ? move(doc, catalog, 'M1.motor', motorAt) : doc
+    const ids = next.cables[0].coreWireIds
+    cores.forEach(([base, name], i) => {
+      const wire = next.wires.find((w) => w.id === ids[i])!
+      wire.color = { base }
+      if (name === undefined) delete wire.coreName
+      else wire.coreName = name
+    })
+    return { doc: next, catalog, ids }
+  }
+  /** The name of the cable and core at every place that shows one, core by core. */
+  const named = ({ doc, catalog, ids }: ReturnType<typeof withCores>, library: LibraryCatalog | undefined = catalog): string[] => {
+    const result = layoutCircuit(doc, library)
+    expect(result.notDrawn).toEqual([])
+    return ids.map((id) =>
+      result.sheets
+        .flatMap((s) => {
+          const own = textsOf(s, `wire:${id}`)
+          return own.length ? [own.filter((t) => t.startsWith('CBL1')).join(' and ')] : []
+        })
+        .join(' | ')
+    )
+  }
+
+  it('names cores of one colour by their own names, on a line and on both arrows', () => {
+    const cores: [string, string?][] = [['BK', 'Black-1'], ['BK', 'Black-2'], ['GY', '3'], ['GNYE', '4']]
+    expect(named(withCores(cores))).toEqual(['CBL1 Black-1', 'CBL1 Black-2', 'CBL1 GY', 'CBL1 GNYE'])
+    const twice = (text: string): string => `CBL1 ${text} | CBL1 ${text}`
+    expect(named(withCores(cores, [4, 7, 2]))).toEqual(['Black-1', 'Black-2', 'GY', 'GNYE'].map(twice))
+  })
+
+  it('names one without a name by its place in the cable', () => {
+    expect(named(withCores([['BK', 'Black-1'], ['BN'], ['BK'], ['BK', ' ']]))).toEqual([
+      'CBL1 Black-1',
+      'CBL1 BN',
+      'CBL1 core 3',
+      'CBL1 core 4'
+    ])
+  })
+
+  it('never gives two cores one text, whatever they are called', () => {
+    // A name that is the colour of another core, two of one name, and a name that is the place of another.
+    const cases: [string, string?][][] = [
+      [['BK', 'GY'], ['BK', '2'], ['GY', '3'], ['GNYE', '4']],
+      [['BK', 'Black'], ['BK', 'Black'], ['BK', 'Red'], ['RD', 'Red']],
+      [['BK', 'core 2'], ['BK'], ['BK', 'core 1'], ['BK', 'core 1']],
+      [['BK', 'BK'], ['BK', 'BK'], ['BK', 'BK'], ['BK', 'BK']]
+    ]
+    for (const cores of cases) {
+      const texts = named(withCores(cores))
+      expect(new Set(texts).size, texts.join()).toBe(4)
+    }
+    expect(named(withCores(cases[0]))).toEqual(['CBL1 core 1', 'CBL1 2', 'CBL1 3', 'CBL1 GNYE'])
+  })
+
+  it('counts a core of the cable that has no wire', () => {
+    // The part has a second brown core, and the harness uses one.
+    const drawing = withCores([['BK', '1'], ['BN', '2'], ['GY', '3'], ['GNYE', '4']])
+    const part = structuredClone(drawing.catalog.part('EX-CABLE')!)
+    part.cable!.cores.push({ name: '5', color: 'BN', gauge: { value: 1.5, unit: 'mm2' } })
+    const library = new LibraryCatalog([...circuitFixture().parts.filter((p) => p.kind !== 'cable'), part])
+    expect(named(drawing, library)).toEqual(['CBL1 BK', 'CBL1 2', 'CBL1 GY', 'CBL1 GNYE'])
+    expect(named(drawing)).toEqual(['CBL1 BK', 'CBL1 BN', 'CBL1 GY', 'CBL1 GNYE'])
+  })
+})
+
 describe('layoutCircuit, sheets that do not fit', () => {
   it('leaves out a fifth top rail and a third bottom rail, and says so', () => {
     const lamps = [0, 1, 2, 3, 4].map((c) => lamp(`H${c + 1}`, c, 0))

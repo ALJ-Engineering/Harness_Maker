@@ -28,7 +28,7 @@ export interface Whole {
   label(wire: Wire): string
   /** As wide as most labels of that gauge, so that a colour alone moves nothing else. */
   usual(wire: Wire): string
-  core(wire: Wire): string | null
+  core(wire: Wire): string | null // the cable and the core
 }
 
 /** Something about a sheet that a person should know, as a sentence that names it. */

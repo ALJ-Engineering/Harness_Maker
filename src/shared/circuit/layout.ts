@@ -11,6 +11,7 @@ import { flat, SMALL, textLine, thickness, widthMm, WIRE_SIZE, type Block, type 
 import { pointTexts } from './unitTexts'
 import { resolveUnits, type CircuitCatalog, type CircuitUnits, type ResolvedUnit } from './units'
 import { endOf, railRefs, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
+import { colourText, coreNames } from './wireNames'
 import { classifyWires, effectivePlacements, type WireClass } from './wires'
 
 /**
@@ -105,9 +106,7 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
   for (const { kind, target, text } of doc.labels)
     if (kind === 'wireMarker' && target.type === 'wire' && text.trim())
       markers.set(target.wireId, [...(markers.get(target.wireId) ?? []), text.trim()])
-  const cableOf = new Map(doc.cables.flatMap((c) => c.coreWireIds.map((id) => [id, c])))
-  const colour = ({ color }: Wire): string => [color.base, ...(color.stripes ?? [])].join('/')
-
+  const cores = coreNames(doc, catalog)
   const size = ({ gauge }: Wire): string => `${gauge.value} ${gauge.unit === 'mm2' ? 'mm²' : gauge.unit}`
   const marker = (wire: Wire): string => [...new Set(markers.get(wire.id))].join(' / ')
 
@@ -126,9 +125,9 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
       return name
     },
     title: (wire) => wire.ends.map((ep) => all.name(ep)).join(' – '),
-    label: (wire) => marker(wire) || `${colour(wire)} ${size(wire)}`,
+    label: (wire) => marker(wire) || `${colourText(wire.color)} ${size(wire)}`,
     usual: (wire) => marker(wire) || `BN ${size(wire)}`,
-    core: (wire) => (cableOf.has(wire.id) ? `${cableOf.get(wire.id)!.name} ${colour(wire)}` : null)
+    core: (wire) => cores.get(wire.id) ?? null
   }
 
   // The rails on each sheet: those a wire between a unit and a rail lands on.
