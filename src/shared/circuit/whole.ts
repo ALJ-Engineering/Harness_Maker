@@ -1,4 +1,6 @@
+import type { EntityRef } from '../drc/types'
 import type { Endpoint, HarnessDocument, Id, Rail, Vec2, Wire } from '../model/schema'
+import { bodyOf } from '../print/names'
 import { CELLS_X, CELLS_Y, COL_W, ROW_H } from './grid'
 import type { CircuitUnits, ResolvedUnit, UnitPin } from './units'
 import type { WireClass } from './wires'
@@ -28,6 +30,23 @@ export interface Whole {
   usual(wire: Wire): string
   core(wire: Wire): string | null
 }
+
+/** Something about a sheet that a person should know, as a sentence that names it. */
+export interface Note {
+  text: string
+  /** What it is about, for the findings. */
+  refs: EntityRef[]
+  /**
+   * `conflict`: units on top of each other or off the sheet. `not-drawn`: a wire
+   * that `CircuitResult.notDrawn` has too. Else something has no room.
+   */
+  kind?: 'conflict' | 'not-drawn'
+}
+
+export const wireRef = ({ id }: Wire): EntityRef => ({ kind: 'wire', id })
+export const railRefs = ({ spliceIds }: Rail): EntityRef[] => spliceIds.map((id) => ({ kind: 'splice', id }))
+/** The device, splice, end mark or cable that a unit is of. */
+export const unitRef = (doc: HarnessDocument, { ownerId }: ResolvedUnit): EntityRef => bodyOf(doc, ownerId)!.ref
 
 export const cellCorner = (column: number, row: number): Vec2 => ({ x: CELLS_X + column * COL_W, y: CELLS_Y + row * ROW_H })
 export const refOf = (place: Place, pin?: UnitPin): string =>

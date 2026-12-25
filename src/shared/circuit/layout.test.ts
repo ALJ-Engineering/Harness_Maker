@@ -301,6 +301,16 @@ function expectTrue(result: CircuitResult, doc: HarnessDocument): void {
       const there = sheet.wires.filter((w) => segments(w.points).some((s) => inside(s, { ...at, w: 0, h: 0 })))
       expect(there.map((w) => `${w.wireId} at ${names.join(' and ')}`)).toEqual([])
     }
+    // What the sheet says is about the things it names.
+    expect(sheet.crowded).toEqual(sheet.notes.map((n) => n.text))
+    for (const { text, refs } of sheet.notes) {
+      expect(refs.length).toBeGreaterThan(0)
+      for (const { kind, id } of refs) {
+        const wire = doc.wires.find((w) => kind === 'wire' && w.id === id)
+        if (wire) expect(text).toContain(wire.ends.map((e) => wireEndName(doc, e)).join(' – '))
+        if (kind === 'connector') expect(text).toContain(doc.connectors.find((c) => c.id === id)!.designator)
+      }
+    }
     // An arrow with its tip on a unit is named.
     for (const { wireId, points, arrow } of sheet.wires) {
       const tip = { ...points.at(-1)!, w: 0, h: 0 }
@@ -587,9 +597,10 @@ describe('layoutCircuit on the generated fixture', () => {
   it('lists exactly the wires of a unit that is taken away', () => {
     const next = run(doc, planUnplace(doc, { ownerId: 'conn-K1', unit: 'coil' }))
     const after = layoutCircuit(next, catalog)
+    const reason = 'K1.coil has no place on a sheet'
     expect(after.notDrawn).toEqual([
-      { wireId: wireId(doc, 'A1:Q1', 'K1:A1'), from: 'A1:Q1', to: 'K1:A1' },
-      { wireId: wireId(doc, 'K1:A2', 'XM1'), from: 'K1:A2', to: 'XM1' }
+      { wireId: wireId(doc, 'A1:Q1', 'K1:A1'), from: 'A1:Q1', to: 'K1:A1', reason },
+      { wireId: wireId(doc, 'K1:A2', 'XM1'), from: 'K1:A2', to: 'XM1', reason }
     ])
     expectSound(after, next)
     expect(after.sheets.flatMap((s) => s.tables)).toEqual([])
@@ -620,9 +631,10 @@ describe('layoutCircuit on the generated fixture', () => {
     const [first] = after.sheets
     const drawn = (a: string, b: string): boolean => first.wires.some((w) => w.wireId === wireId(doc, a, b))
     // Neither mains on Q1:1 nor 24 V on A1:24V.
-    for (const [a, b] of [['XL1', 'Q1:1'], ['XP1', 'A1:24V']]) {
+    for (const [a, b, other] of [['XL1', 'Q1:1', 'A1:24V'], ['XP1', 'A1:24V', 'Q1:1']]) {
       expect(drawn(a, b)).toBe(false)
-      expect(after.notDrawn).toContainEqual({ wireId: wireId(doc, a, b), from: a, to: b })
+      const reason = `on sheet 1, ${b} is in the same place as ${other}`
+      expect(after.notDrawn).toContainEqual({ wireId: wireId(doc, a, b), from: a, to: b, reason })
     }
     expect(first.crowded).toContain('Wire XL1 – Q1:1 is not drawn: Q1:1 is in the same place as A1:24V.')
     expect(first.crowded).toContain('Wire XP1 – A1:24V is not drawn: A1:24V is in the same place as Q1:1.')
@@ -762,7 +774,8 @@ describe('layoutCircuit, sheets that do not fit', () => {
     const result = layoutCircuit(doc, catalog)
     expect(pinAt(result.sheets[0], 'A1:5').y).toBe(BOTTOM_RAIL_Y[1])
     expectTrue(result, doc)
-    expect(result.notDrawn).toEqual([{ wireId: 'w3', from: 'A1:5', to: 'H3:1' }])
+    const reason = 'on sheet 1, its arrow at A1:5 would touch rail 0 V'
+    expect(result.notDrawn).toEqual([{ wireId: 'w3', from: 'A1:5', to: 'H3:1', reason }])
     expect(crowded(result)).toContain('Wire A1:5 – H3:1 is not drawn: its arrow at A1:5 would touch rail 0 V.')
     // Without that rail there is room.
     const [, , ...others] = doc.wires
@@ -1107,6 +1120,7 @@ describe('layoutCircuit, terminals and texts', () => {
     expect(sheet.crowded).toHaveLength(1)
     expect(sheet.crowded[0]).toContain('K11')
     expect(sheet.crowded[0]).toContain('93–94')
+    expect(sheet.notes[0].refs).toEqual([{ kind: 'connector', id: 'conn-K11' }])
     expect(collisions(sheet)).toEqual([])
   })
 
@@ -1124,7 +1138,9 @@ describe('layoutCircuit, terminals and texts', () => {
     expect(result.sheets[0].links).toMatchObject([{ from: 'XP1', to: 'XP2', railId: 'rail-1' }])
     doc.circuit!.sheets = []
     doc.circuit!.placements = []
-    expect(layoutCircuit(doc, catalog).notDrawn).toEqual([{ wireId: 'w1', from: 'XP1', to: 'XP2' }])
+    expect(layoutCircuit(doc, catalog).notDrawn).toEqual([
+      { wireId: 'w1', from: 'XP1', to: 'XP2', reason: 'there is no sheet yet' }
+    ])
   })
 })
 
@@ -1140,7 +1156,10 @@ describe('a full table band', () => {
     expect(printed.length).toBeGreaterThan(50)
     expect(printed.length).toBeLessThan(140)
     for (const l of sheet.links.filter((l) => !printed.includes(l)))
-      expect(sheet.crowded).toContain(`No room for the link ${l.from} – ${l.to} of rail +24 V (BK 1.5 mm²).`)
+      expect(sheet.notes).toContainEqual({
+        text: `No room for the link ${l.from} – ${l.to} of rail +24 V (BK 1.5 mm²).`,
+        refs: [{ kind: 'wire', id: l.wireId }]
+      })
     expect(sheet.crowded).toHaveLength(140 - printed.length)
     expect(collisions(sheet)).toEqual([])
   })

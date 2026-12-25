@@ -6,6 +6,8 @@ import { parseDocumentWithNotes } from '../model/serialize'
 import { produce } from 'immer'
 import { applyRescaleSegment } from '../model/rescale'
 import type { HarnessDocument } from '../model/schema'
+import { circuitFixture } from '../circuit/fixture'
+import { drawingFindings } from '../print/drawingFindings'
 
 const ids = (doc: any, ruleId: string) => runDrc(doc).filter((f) => f.ruleId === ruleId)
 
@@ -548,5 +550,122 @@ describe('segment-length-off-scale', () => {
     const d = demoDocument()
     d.segments.find((s) => s.id === 'seg-1')!.specifiedLengthMm = 320.4
     expect(offScale(d)).toEqual([])
+  })
+})
+
+describe('the two drawing types', () => {
+  /** The PLC-schematic fixture with something wrong for each check of the formboard's layout. */
+  function document(type?: 'formboard' | 'circuit'): HarnessDocument {
+    const { doc } = circuitFixture()
+    if (type) doc.drawing.type = type
+    else delete doc.drawing.type
+    doc.drawing.sheetOrigin = { x: 0, y: 0 }
+    doc.placements = [
+      { refId: 'conn-Q1', pos: { x: 100, y: 100 } },
+      { refId: 'conn-K1', pos: { x: 200, y: 100 } },
+      { refId: 'conn-S1', pos: { x: 200, y: 100 } },
+      { refId: 'conn-H1', pos: { x: 5000, y: 100 } }
+    ]
+    doc.branchPoints = [{ id: 'bp1', pos: { x: 50, y: 50 } }]
+    doc.segments = [
+      { id: 'sg1', from: { type: 'body', refId: 'conn-Q1' }, to: { type: 'body', refId: 'conn-K1' }, specifiedLengthMm: 450 }
+    ]
+    return doc
+  }
+  /** Everything the app and `harness check` list: `warning overlap: K1 overlaps S1 [connector conn-K1, …]`. */
+  const lines = (doc: HarnessDocument): string[] =>
+    [...runDrc(doc), ...drawingFindings(doc, {})].map(
+      (f) => `${f.severity} ${f.ruleId}: ${f.message} [${f.refs.map((r) => `${r.kind} ${r.id}`).join(', ')}]`
+    )
+
+  // No terminal of the fixture has a pin part.
+  const TERMINALS = {
+    Q1: '1 2 3 4 5 6',
+    K1: '1 2 3 4 5 6 13 14 A1 A2',
+    U1: '24V COM DI1 L1 L2 L3 PE PE2 U V W',
+    M1: 'PE U V W',
+    A1: '0V 1L 2L 24V I1 I2 I3 Q1 Q2',
+    S1: '13 14',
+    B1: '1 3 4',
+    H1: '1 2'
+  }
+  const perTerminal = Object.entries(TERMINALS).flatMap(([name, list]) =>
+    list
+      .split(' ')
+      .map((t) => `warning populated-without-pin: Cavity ${name}.${t} is populated but has no pin PartRef [cavity cav-${name}-${t}]`)
+  )
+  const splices = ['XL1', 'XL2', 'XL3', 'XPE'].map(
+    (n) => `error splice-degree: Splice splice-${n} is referenced by 1 wire(s); must be ≥2 [splice splice-${n}]`
+  )
+  const nets = [
+    'warning gauge-mismatch-in-net: Net contains wires with mixed gauges: 1.5:mm2, 0.5:mm2 [wire w14, wire w15]',
+    'warning gauge-mismatch-in-net: Net contains wires with mixed gauges: 14:AWG, 18:AWG [wire w16, wire w17, wire w19, wire w21, wire w23, wire w25, wire w28, wire w31]',
+    'info colour-mismatch-in-net: Net contains wires with mixed colours: GNYE, BK [wire w14, wire w15]'
+  ]
+  // All wires but w15, the drain of a cable.
+  const unrouted = Array.from({ length: 33 }, (_, i) => `w${i + 1}`)
+    .filter((id) => id !== 'w15')
+    .map((id) => `error unrouted-wire: Wire ${id} has no valid route (length unknown) [wire ${id}]`)
+
+  it('finds in a formboard what it found before there was another type', () => {
+    // Taken from the version before the schematic checks. Do not update it to match a change here.
+    const expected = [
+      'error unconnected-populated-cavity: Cavity A1.I3 is populated but has no wire [cavity cav-A1-I3]',
+      ...perTerminal,
+      ...splices,
+      'error branchpoint-degree: BranchPoint bp1 is referenced by 0 segment(s); must be ≥2 [branchPoint bp1]',
+      'warning segment-length-off-scale: Limb typed 450 mm but drawn 100 mm — press an arrow on its label to rescale [segment sg1]',
+      ...unrouted,
+      ...nets,
+      'warning outside-sheet: H1 is outside the drawing sheet [connector conn-H1]',
+      'warning outside-sheet: Pinout table for H1 is outside the drawing sheet []',
+      'warning overlap: Designator "K1 [2]" overlaps designator "S1 [6]" [text body:conn-K1, text body:conn-S1]',
+      'warning overlap: K1 overlaps S1 [connector conn-K1, connector conn-S1]',
+      'warning overlap: S1 overlaps segment Q1–K1 [connector conn-S1, segment sg1]'
+    ]
+    expect(lines(document())).toEqual(expected)
+    expect(lines(document('formboard'))).toEqual(expected)
+  })
+
+  it('leaves the layout of the formboard out of a PLC schematic, and has one line per device', () => {
+    const doc = document('circuit')
+    expect(lines(doc)).toEqual([
+      'warning circuit-open-terminals: A1: 1 terminal without a wire (I3) [connector conn-A1]',
+      ...Object.entries(TERMINALS).map(([name, list]) => {
+        const all = list.split(' ')
+        return `warning populated-without-pin: ${name}: ${all.length} terminals without a pin part (${all.join(', ')}) [connector conn-${name}]`
+      }),
+      ...splices,
+      ...nets,
+      'error circuit-wire-not-drawn: No sheets yet. Press Generate in Document Properties, or run the circuit-generate operation. []'
+    ])
+  })
+
+  it('lists the populated terminals without a wire, in natural order, and no empty ones', () => {
+    const doc = emptyDocument()
+    doc.drawing.type = 'circuit'
+    doc.connectors = [
+      {
+        id: 'c1',
+        designator: 'K1',
+        cavities: ['14', '2', '12', '11', '1'].map((position) => ({
+          id: `k${position}`,
+          position,
+          status: position === '1' ? 'empty' : 'populated',
+          pin: { partNumber: 'EX-PIN' }
+        }))
+      },
+      { id: 'c2', designator: 'K2', cavities: [{ id: 'x', position: '1', status: 'populated', pin: { partNumber: 'EX-PIN' } }] }
+    ]
+    doc.wires = [{ id: 'w', ends: [{ type: 'cavity', cavityId: 'k2' }, { type: 'cavity', cavityId: 'x' }], gauge: { value: 1, unit: 'mm2' }, color: { base: 'RD' } }]
+    const terminals = runDrc(doc).filter((f) => /terminals|pin/.test(f.ruleId))
+    expect(terminals).toEqual([
+      {
+        ruleId: 'circuit-open-terminals',
+        severity: 'warning',
+        message: 'K1: 3 terminals without a wire (11, 12, 14)',
+        refs: [{ kind: 'connector', id: 'c1' }]
+      }
+    ])
   })
 })

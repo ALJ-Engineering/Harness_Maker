@@ -39,7 +39,7 @@ function build(doc: HarnessDocument, result: CircuitResult, pageCount = circuitP
 /** A result with `n` wires not drawn, named by `end`. */
 const undrawn = (n: number, end: (i: number) => string): CircuitResult => ({
   ...layoutCircuit(emptyDocument()),
-  notDrawn: Array.from({ length: n }, (_, i) => ({ wireId: `w${i}`, from: `${end(i)}:1`, to: `${end(i)}:2` }))
+  notDrawn: Array.from({ length: n }, (_, i) => ({ wireId: `w${i}`, from: `${end(i)}:1`, to: `${end(i)}:2`, reason: '' }))
 })
 
 /** A unit of each symbol, with the given name and pin labels. A box has terminals on all four sides. */

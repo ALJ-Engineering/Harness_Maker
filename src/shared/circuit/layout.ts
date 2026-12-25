@@ -10,7 +10,7 @@ import { tableBand } from './tables'
 import { flat, SMALL, textLine, thickness, widthMm, WIRE_SIZE, type Block, type PlacedText } from './texts'
 import { pointTexts } from './unitTexts'
 import { resolveUnits, type CircuitCatalog, type CircuitUnits, type ResolvedUnit } from './units'
-import { endOf, type Place, type Whole } from './whole'
+import { endOf, railRefs, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
 import { classifyWires, effectivePlacements, type WireClass } from './wires'
 
 /**
@@ -21,6 +21,7 @@ import { classifyWires, effectivePlacements, type WireClass } from './wires'
  */
 
 export type { PlacedText } from './texts'
+export type { Note } from './whole'
 
 export interface DrawnWire {
   wireId: Id
@@ -50,6 +51,8 @@ export interface SheetLayout {
   tables: { ownerId: Id; unit: string; rect: Rect; rows: ContactRow[] }[]
   /** One without room is in `crowded` in full, and its `rect` is empty. */
   links: { wireId: Id; railId: Id; from: string; to: string; label: string; rect: Rect }[]
+  notes: Note[]
+  /** The texts of `notes`. */
   crowded: string[]
 }
 
@@ -57,8 +60,8 @@ export interface CircuitResult {
   sheets: SheetLayout[]
   units: CircuitUnits
   classes: Map<Id, WireClass>
-  /** Wires with an end that is on no sheet, and those `crowded` gives a reason for. */
-  notDrawn: { wireId: Id; from: string; to: string }[]
+  /** Wires with an end that is on no sheet, and those `crowded` gives a reason for. `reason` goes after a colon. */
+  notDrawn: { wireId: Id; from: string; to: string; reason: string }[]
   missingSymbols: string[] // part numbers without a record
 }
 
@@ -160,17 +163,34 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
   }
 
   const { sheets: drawn, gone } = drawWires(all)
-  const isDrawn = ({ id }: Wire): boolean =>
-    classes.get(id) !== 'not-drawn' && !(classes.get(id) === 'rail-link' && !sheets.length) && !gone.has(id)
+  const whyNot = (wire: Wire): string | null => {
+    const left = gone.get(wire.id)
+    if (left) return `on sheet ${left.sheet}, ${left.why}`
+    if (classes.get(wire.id) === 'not-drawn') return noPlace(all, wire)
+    return classes.get(wire.id) === 'rail-link' && !sheets.length ? 'there is no sheet yet' : null
+  }
   return {
     sheets: sheets.map((s, i) => layoutSheet(all, i + 1, s.title ?? '', links[i], drawn[i])),
     units,
     classes,
-    notDrawn: doc.wires
-      .filter((w) => !isDrawn(w))
-      .map(({ id, ends: [a, b] }) => ({ wireId: id, from: all.name(a), to: all.name(b) })),
+    notDrawn: doc.wires.flatMap((wire) => {
+      const reason = whyNot(wire)
+      const [from, to] = wire.ends.map((ep) => all.name(ep))
+      return reason === null ? [] : [{ wireId: wire.id, from, to, reason }]
+    }),
     missingSymbols: [...new Set(units.missingRecords.map((m) => m.partNumber))]
   }
+}
+
+/** Why a wire is not drawn that has an end on no sheet. */
+function noPlace(all: Whole, wire: Wire): string {
+  const missing = new Set<string>()
+  for (const ep of wire.ends) {
+    const hit = all.units.at(ep)
+    if (!hit) return 'one of its ends is not in the harness'
+    if ('unit' in hit && !all.places.has(hit.unit)) missing.add(unitName(hit.unit.designator, hit.unit.key))
+  }
+  return `${[...missing].join(' and ')} ${missing.size > 1 ? 'have' : 'has'} no place on a sheet`
 }
 
 function layoutSheet(
@@ -178,7 +198,7 @@ function layoutSheet(
   number: number,
   title: string,
   links: { wire: Wire; rail: Rail }[],
-  { placed, symbols, symbolTexts, wires, arrows, crowded }: SheetWires
+  { placed, symbols, symbolTexts, wires, arrows, notes }: SheetWires
 ): SheetLayout {
   const rails = all.rails[number - 1].drawn
 
@@ -188,22 +208,23 @@ function layoutSheet(
   scene.addTexts(symbolTexts)
   for (const { rail, y } of rails) scene.addRail(rail.id, y)
   for (const w of wires) scene.addLine(w.points, `wire:${w.wireId}`)
-  const labels = new LabelWriter(all, scene, crowded)
+  const labels = new LabelWriter(all, scene, notes)
   for (const a of arrows) scene.keep(a, a.block.rect)
   for (const a of arrows) labels.onArrow(a)
   for (const { unit, x, y, rect } of placed) {
     if (rect) continue
     const variants = pointTexts(unit, { x: x + unit.pins[0].x, y: y + unit.pins[0].y })
     const found = variants.find((v) => scene.freeAll(v))
-    if (!found) crowded.push(`No room for the name of ${unitName(unit.designator, unit.key)}.`)
+    if (!found)
+      notes.push({ text: `No room for the name of ${unitName(unit.designator, unit.key)}.`, refs: [unitRef(all.doc, unit)] })
     scene.addTexts(found ?? variants[0])
   }
 
   const joints = railJoints(all, wires, rails)
-  for (const { rail, y } of rails) railTexts(all, scene, crowded, number, rail, y, joints)
+  for (const { rail, y } of rails) railTexts(all, scene, notes, number, rail, y, joints)
   labels.onLines(wires.filter((w) => !w.arrow))
 
-  const { tables, rows, texts } = tableBand(all, placed, links, crowded)
+  const { tables, rows, texts } = tableBand(all, placed, links, notes)
   return {
     number,
     title,
@@ -214,7 +235,8 @@ function layoutSheet(
     texts: [...scene.texts, ...texts],
     tables,
     links: rows,
-    crowded
+    notes,
+    crowded: notes.map((n) => n.text)
   }
 }
 
@@ -244,7 +266,7 @@ function railJoints(all: Whole, wires: DrawnWire[], rails: { rail: Rail; y: numb
 function railTexts(
   all: Whole,
   scene: Scene,
-  crowded: string[],
+  notes: Note[],
   number: number,
   rail: Rail,
   y: number,
@@ -256,9 +278,9 @@ function railTexts(
     const [w, h] = [widthMm(text, size), thickness(1, size)]
     return textLine(flat({ x: anchor === 'end' ? x - w : x, y: y - 0.35 - h, w, h }, anchor), 0, text, size, of)
   }
-  const put = (variants: PlacedText[], what: string): PlacedText => {
+  const put = (variants: PlacedText[], what: string, wire?: Wire): PlacedText => {
     const found = variants.find((t) => scene.freeAll([t]))
-    if (!found) crowded.push(`No room for ${what}.`)
+    if (!found) notes.push({ text: `No room for ${what}.`, refs: wire ? [wireRef(wire)] : railRefs(rail) })
     scene.addTexts([found ?? variants[0]])
     return found ?? variants[0]
   }
@@ -293,7 +315,8 @@ function railTexts(
         below(at.x + 0.9, 'start'),
         below(at.x - 0.9 - w, 'end')
       ],
-      `the name of splice ${text} where wire ${all.title(wire)} meets rail ${rail.name}`
+      `the name of splice ${text} where wire ${all.title(wire)} meets rail ${rail.name}`,
+      wire
     )
   }
 }

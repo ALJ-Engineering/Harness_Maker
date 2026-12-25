@@ -1,9 +1,7 @@
 import type { HarnessDocument } from '@shared/model/schema'
 import { runDrc, type Finding } from '@shared/drc'
-import { planBoard } from '@shared/print/board'
-import { sheetMm } from '@shared/print/sheet'
+import { drawingFindings } from '@shared/print/drawingFindings'
 import type { PartImages } from '@shared/print/picture'
-import { boardFindings } from '@shared/print/sheetFindings'
 import { wiringTable, connectorPinouts, type ConnectorPinout } from '@shared/print/tableData'
 import type { Cell, Row } from '@shared/print/tables'
 import type { LibraryContext } from './libraryContext'
@@ -71,12 +69,9 @@ export function checkDocument(doc: HarnessDocument, lib: LibraryContext | null, 
         .filter((p) => p.reasons.length > 0)
     : null
   return {
-    // Same finding set as the app's DRC panel: rule findings, then what the one
-    // drawing sheet would cut off and what prints on top of something else.
-    findings: [
-      ...runDrc(doc, lib?.catalog),
-      ...boardFindings(planBoard(doc, sheetMm(doc.drawing.sheet), undefined, images), doc)
-    ],
+    // Same finding set as the app's DRC panel: rule findings, then what is wrong
+    // with the drawing.
+    findings: [...runDrc(doc, lib?.catalog), ...drawingFindings(doc, { catalog: lib?.catalog, images })],
     wiring,
     pinouts: connectorPinouts(doc),
     incompleteParts

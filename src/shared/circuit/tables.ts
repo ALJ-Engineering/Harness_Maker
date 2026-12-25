@@ -6,7 +6,7 @@ import type { ContactRow, SheetLayout } from './layout'
 import { CONTACT_SYMBOLS } from './symbols/pins'
 import { flat, LEADING, SMALL, textLine, textLines, wrap, type PlacedText } from './texts'
 import type { ResolvedUnit } from './units'
-import { refOf, type Place, type Whole } from './whole'
+import { refOf, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
 
 /** The terminals of a contact: `13–14`, `1–2, 3–4, 5–6`, `11–12/14`. */
 function contactTerminals(u: ResolvedUnit): string {
@@ -21,7 +21,7 @@ export function tableBand(
   all: Whole,
   placed: { unit: ResolvedUnit; place: Place }[],
   links: { wire: Wire; rail: Rail }[],
-  crowded: string[]
+  notes: Note[]
 ): { tables: SheetLayout['tables']; rows: SheetLayout['links']; texts: PlacedText[] } {
   const texts: PlacedText[] = []
   const tables: SheetLayout['tables'] = []
@@ -70,7 +70,8 @@ export function tableBand(
       const rect = take(place.column, (heading.length + count) * lineH + 2 * pad)
       if (!rect) {
         const contents = part.map((i) => `${i.row.terminals} ${i.where}`).join('; ')
-        crowded.push(`No room for the contacts of ${unitName(coil.designator, coil.key)}: ${contents}.`)
+        const text = `No room for the contacts of ${unitName(coil.designator, coil.key)}: ${contents}.`
+        notes.push({ text, refs: [unitRef(all.doc, coil)] })
         continue
       }
       const line = (n: number, x: number, text: string): PlacedText =>
@@ -91,7 +92,7 @@ export function tableBand(
     const lines = wrap(`${a} ── ${label} ── ${b}`, SMALL, width)
     const rect = take(0, lines.length * lineH)
     if (rect) texts.push(...textLines(flat(rect), lines, SMALL, `link:${wire.id}`))
-    else crowded.push(`No room for the link ${a} – ${b} of rail ${rail.name} (${label}).`)
+    else notes.push({ text: `No room for the link ${a} – ${b} of rail ${rail.name} (${label}).`, refs: [wireRef(wire)] })
     const nowhere: Rect = { x: CELLS_X + 1, y: TABLE_BAND.y, w: 0, h: 0 }
     rows.push({ wireId: wire.id, railId: rail.id, from: a, to: b, label, rect: rect ?? nowhere })
   }

@@ -2,10 +2,14 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { circuitFixture } from '@shared/circuit/fixture'
+import { planGenerate } from '@shared/circuit/generate'
+import { resolveUnits } from '@shared/circuit/units'
+import { serializeDocument } from '@shared/model/serialize'
 import { newLibraryPart } from '@shared/parts/librarySchema'
 import { main, USAGE } from './main'
 import type { CliIO } from './io'
-import { full } from './testLibrary'
+import { full, makeLibrary } from './testLibrary'
 import { loadHarness } from './session'
 
 let tmp: string
@@ -390,6 +394,35 @@ describe('harness commands', () => {
     out = []
     await run('check', f)
     expect(out.join('\n')).toMatch(/\[segment-length-off-scale\] Limb typed 450 mm but drawn 300 mm/)
+  })
+
+  it('check reads the symbols of a PLC schematic from the library, and draws boxes without one', async () => {
+    const { doc, parts, catalog } = circuitFixture()
+    const edit = planGenerate(doc, resolveUnits(doc, catalog))
+    if ('error' in edit) throw new Error(edit.error)
+    edit.apply!(doc)
+    const f = join(tmp, 'plc.harness.json')
+    writeFileSync(f, serializeDocument(doc))
+    const { dir } = await makeLibrary(tmp, parts, [])
+    const drawing = async (...library: string[]): Promise<string[]> => {
+      out = []
+      expect(await run('check', f, '--json', ...library)).toBe(0)
+      const { findings } = json() as { findings: { ruleId: string; message: string }[] }
+      expect(findings.some((x) => ['outside-sheet', 'overlap', 'unrouted-wire'].includes(x.ruleId))).toBe(false)
+      return findings.filter((x) => x.ruleId.startsWith('circuit-')).map((x) => `${x.ruleId}: ${x.message}`)
+    }
+    expect(await drawing('--library', dir)).toEqual(['circuit-open-terminals: A1: 1 terminal without a wire (I3)'])
+    const plain = await drawing()
+    expect(plain).toContain(
+      'circuit-unknown-unit: K1: the library has no record of EX-CONTACTOR, so it is drawn as a plain box'
+    )
+    expect(plain).toContain('circuit-cell-conflict: Sheet 1: A1.device and Q1.device overlap.')
+    // The text output has them too.
+    out = []
+    await run('check', f)
+    expect(out.join('\n')).toContain(
+      '[circuit-wire-not-drawn] Wire XL1 – Q1:1 is not drawn: on sheet 1, Q1:1 is in the same place as A1:24V'
+    )
   })
 
   it('check reports what the editor would repair', async () => {

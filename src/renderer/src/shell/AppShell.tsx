@@ -4,10 +4,8 @@ import type { EntityRef, Finding } from '@shared/drc'
 import type { HarnessDocument } from '@shared/model/schema'
 import { bodyPartNumbers as bodyPicturePartNumbers } from '@shared/print/exportSet'
 import { outsideSheetLine, pictureInfoLine } from '@shared/print/drawingSet'
-import { planBoard } from '@shared/print/board'
-import { sheetMm } from '@shared/print/sheet'
-import { boardFindings, OVERLAP_RULE } from '@shared/print/sheetFindings'
-import { computeFormboard } from '@shared/model/formboard'
+import { drawingFindings } from '@shared/print/drawingFindings'
+import { OVERLAP_RULE } from '@shared/print/sheetFindings'
 import { useHarnessStore, type PaneView } from '../store'
 import { HarnessPane, type HarnessPaneHandle } from './HarnessPane'
 import { findingKey, formboardIds, resolveJumpTarget, revealSide, type FlowTarget } from './drcJump'
@@ -198,14 +196,14 @@ export function AppShell(): React.JSX.Element {
   const parts = usePartImages(partNumbers, faceViews, photoWidths)
   const drcCatalog = library.catalog
 
-  // The board plan, for what it has to say about how the drawing prints. The canvas plans the same
+  // What the drawing has to say about how it prints. The canvas plans the same
   // board inside each pane's projection memo, out of reach from here, so it is
-  // planned once more — memoised on the document and the photo library, the two
-  // things the plan depends on, so a selection click or a theme toggle does not
-  // re-run it.
+  // planned once more — memoised on the document and the parts library, the
+  // things the drawing depends on, so a selection click or a theme toggle does
+  // not re-run it.
   const printFindings = useMemo(
-    () => boardFindings(planBoard(doc, sheetMm(doc.drawing.sheet), computeFormboard(doc), parts.images), doc),
-    [doc, parts.images]
+    () => drawingFindings(doc, { catalog: drcCatalog, images: parts.images }),
+    [doc, drcCatalog, parts.images]
   )
 
   // DRC — recompute findings whenever the document changes. Repairs made by the
@@ -235,7 +233,8 @@ export function AppShell(): React.JSX.Element {
       ),
       ...runDrc(doc, drcCatalog),
       // Anything the one printed sheet would cut off (spec §1: flagged, not
-      // accommodated), and anything printed on top of something else.
+      // accommodated), and anything printed on top of something else. For a PLC
+      // schematic, what is wrong with its rails and sheets.
       ...printFindings
     ],
     [doc, drcCatalog, loadRepairs, loadMigrations, printFindings]

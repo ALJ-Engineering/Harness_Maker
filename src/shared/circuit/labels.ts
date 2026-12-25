@@ -5,7 +5,7 @@ import { GRID } from './grid'
 import type { DrawnWire } from './layout'
 import { from, samePoint, Scene, segmentsOf, span, unitStep } from './scene'
 import { textLine, textLines, thickness, widthMm, WIRE_SIZE, wrap, type PlacedText } from './texts'
-import type { Whole } from './whole'
+import { wireRef, type Note, type Whole } from './whole'
 
 /** The labels of wires and arrows. */
 
@@ -98,7 +98,7 @@ export class LabelWriter {
   constructor(
     private readonly all: Whole,
     private readonly scene: Scene,
-    private readonly crowded: string[]
+    private readonly notes: Note[]
   ) {}
 
   /** The far end's name, then the wire's label under it, or else beside the arrow. */
@@ -110,9 +110,12 @@ export class LabelWriter {
     const core = this.all.core(wire)
     this.scene.release(arrow)
     const title = this.all.title(wire)
-    if (!arrow.open) this.crowded.push(`The arrow of wire ${title} is on a symbol or off the sheet.`)
-    for (const other of arrow.under)
-      this.crowded.push(`The arrows of wires ${title} and ${this.all.title(other)} lie on each other.`)
+    const refs = [wireRef(wire)]
+    if (!arrow.open) this.notes.push({ text: `The arrow of wire ${title} is on a symbol or off the sheet.`, refs })
+    for (const other of arrow.under) {
+      const text = `The arrows of wires ${title} and ${this.all.title(other)} lie on each other.`
+      this.notes.push({ text, refs: [...refs, wireRef(other)] })
+    }
     const { rect, rotated, grows } = block
     for (const max of [Infinity, rotated ? rect.h : rect.w, 34]) {
       const lines = [stub.text, ...wrap(label, WIRE_SIZE, max), ...(core === null ? [] : [core])]
@@ -124,7 +127,7 @@ export class LabelWriter {
       return
     }
     this.scene.addTexts([textLine(block, 0, stub.text, WIRE_SIZE, of)])
-    if (!arrow.fits) this.crowded.push(`No room for the arrow of wire ${title}.`)
+    if (!arrow.fits) this.notes.push({ text: `No room for the arrow of wire ${title}.`, refs })
     for (const text of core === null ? [label] : [label, core]) this.write(wire, text, runsOf(points))
   }
 
@@ -186,7 +189,7 @@ export class LabelWriter {
         this.scene.addTexts(lines)
         return spot.side
       }
-    this.crowded.push(`No room for the label ${text} of wire ${this.all.title(wire)}.`)
+    this.notes.push({ text: `No room for the label ${text} of wire ${this.all.title(wire)}.`, refs: [wireRef(wire)] })
     if (first) this.scene.addTexts(besideRun(first.run, first.at, first.side, first.lines, of))
     return first?.side ?? 0
   }

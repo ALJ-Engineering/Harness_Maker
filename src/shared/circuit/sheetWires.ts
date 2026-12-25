@@ -11,7 +11,7 @@ import { CONTACT_SYMBOLS } from './symbols/pins'
 import type { PlacedText } from './texts'
 import { unitTexts } from './unitTexts'
 import type { ResolvedUnit, UnitPin } from './units'
-import { cellCorner, endOf, refOf, type Place, type Whole } from './whole'
+import { cellCorner, endOf, railRefs, refOf, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
 
 /** The symbols of every sheet with their texts, and the wires between them as lines and arrows. */
 
@@ -23,11 +23,11 @@ export interface SheetWires {
   arrows: PlacedArrow[]
   /** Wires without room for an arrow, and not in `wires`. */
   dropped: Map<Id, Dropped>
-  crowded: string[]
+  notes: Note[]
 }
 
 /** Why a wire is not drawn, and the sheet where that is so. */
-interface Gone {
+export interface Gone {
   sheet: number
   why: string
 }
@@ -73,7 +73,7 @@ function onSharedPlaces(all: Whole): Map<Id, Gone> {
  * arrow on one sheet is left out on both. The others may then have its room, so
  * its sheets are done again.
  */
-export function drawWires(all: Whole): { sheets: SheetWires[]; gone: Set<Id> } {
+export function drawWires(all: Whole): { sheets: SheetWires[]; gone: Map<Id, Gone> } {
   const gone = onSharedPlaces(all)
   const sheets = all.rails.map((_, i) => sheetWires(all, i + 1, gone))
   for (;;) {
@@ -92,12 +92,12 @@ export function drawWires(all: Whole): { sheets: SheetWires[]; gone: Set<Id> } {
   }
   for (const wire of all.doc.wires) {
     const { sheet, why } = gone.get(wire.id) ?? {}
-    for (const number of why === undefined ? [] : new Set(sheetsOf(all, wire)))
-      sheets[number - 1].crowded.push(
-        `Wire ${all.title(wire)} is not drawn: ${number === sheet ? '' : `on sheet ${sheet} `}${why}.`
-      )
+    for (const number of why === undefined ? [] : new Set(sheetsOf(all, wire))) {
+      const text = `Wire ${all.title(wire)} is not drawn: ${number === sheet ? '' : `on sheet ${sheet} `}${why}.`
+      sheets[number - 1].notes.push({ kind: 'not-drawn', text, refs: [wireRef(wire)] })
+    }
   }
-  return { sheets, gone: new Set(gone.keys()) }
+  return { sheets, gone }
 }
 
 /** The pin of a wire end on a placed unit, as seen on its sheet. */
@@ -146,7 +146,7 @@ function referenceOf(all: Whole, u: ResolvedUnit): string | null {
 /** The symbols and wires of one sheet, without the wires that are `gone`. */
 function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires {
   const { drawn: rails, left } = all.rails[number - 1]
-  const crowded: string[] = []
+  const notes: Note[] = []
   const railY = new Map(rails.map(({ rail, y }) => [rail.id, y]))
 
   // ── Symbols and their texts
@@ -159,11 +159,13 @@ function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires
   const symbolTexts: PlacedText[] = []
   for (const { unit, x, y, rect, place } of placed) {
     const name = unitName(unit.designator, unit.key)
-    if (place.column + unit.cols > COLS || place.row + unit.rows > ROWS) crowded.push(`${name} runs off the sheet.`)
+    const refs = [unitRef(all.doc, unit)]
+    if (place.column + unit.cols > COLS || place.row + unit.rows > ROWS)
+      notes.push({ kind: 'conflict', text: `${name} runs off the sheet.`, refs })
     if (!rect) continue
     const { texts, fits } = unitTexts(unit, { x, y }, rect, referenceOf(all, unit))
     symbolTexts.push(...texts)
-    if (!fits) crowded.push(`No room for the texts of ${name}.`)
+    if (!fits) notes.push({ text: `No room for the texts of ${name}.`, refs })
   }
   const symbols = placed.map(({ unit, x, y, rect }): PlacedSymbol => {
     // A point's own wires reach it; the others keep off it.
@@ -178,14 +180,18 @@ function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires
       }))
     }
   })
-  placed.forEach((a, i) => {
-    for (const b of placed.slice(i + 1))
-      if (a.rect && b.rect && near(a.rect, b.rect))
-        crowded.push(`${unitName(a.unit.designator, a.unit.key)} and ${unitName(b.unit.designator, b.unit.key)} overlap.`)
+  placed.forEach(({ unit: a }, i) => {
+    for (let j = i + 1; j < placed.length; j++) {
+      if (!near(symbols[i].area, symbols[j].area)) continue
+      const b = placed[j].unit
+      const text = `${unitName(a.designator, a.key)} and ${unitName(b.designator, b.key)} overlap.`
+      notes.push({ kind: 'conflict', text, refs: [unitRef(all.doc, a), unitRef(all.doc, b)] })
+    }
   })
   for (const rail of left) {
     const room = rail.side === 'top' ? `${TOP_RAIL_Y.length} rails at the top` : `${BOTTOM_RAIL_Y.length} at the bottom`
-    crowded.push(`Rail ${rail.name} has no line here: a sheet has room for ${room}. Its wires end in arrows.`)
+    const text = `Rail ${rail.name} has no line here: a sheet has room for ${room}. Its wires end in arrows.`
+    notes.push({ text, refs: railRefs(rail) })
   }
 
   // ── The wires of this sheet: lines to route, and arrows
@@ -249,7 +255,7 @@ function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires
   }
   for (const { wire } of requests)
     if (failed.has(wire.id) && !dropped.has(wire.id))
-      crowded.push(`No free way for wire ${all.title(wire)}, so it is drawn as two arrows.`)
+      notes.push({ text: `No free way for wire ${all.title(wire)}, so it is drawn as two arrows.`, refs: [wireRef(wire)] })
 
   const wires: DrawnWire[] = [
     ...requests.flatMap(({ wire, ends }): DrawnWire[] => {
@@ -260,5 +266,5 @@ function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires
     ...arrows.map(({ stub, points }): DrawnWire => ({ wireId: stub.wire.id, part: stub.part, points, arrow: true }))
   ]
   wires.sort((a, b) => order.get(a.wireId)! - order.get(b.wireId)!)
-  return { placed, symbols, symbolTexts, wires, arrows, dropped, crowded }
+  return { placed, symbols, symbolTexts, wires, arrows, dropped, notes }
 }

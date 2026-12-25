@@ -1,5 +1,6 @@
-import type { HarnessDocument, Id, PartRef } from '../model/schema'
+import type { Cavity, HarnessDocument, Id, PartRef } from '../model/schema'
 import type { PartCatalog } from '../parts/catalog'
+import { isCircuit } from '../model/circuitLayout'
 import { isValidLengthMm, wireLength, segmentLengthBroken, segmentLengthMm } from '../model/geometry'
 import { computeNets } from '../model/nets'
 import { isSpanContiguous } from '../model/treatments'
@@ -59,6 +60,34 @@ function rulePopulatedWithoutPin(doc: HarnessDocument): Finding[] {
     }
   }
   return findings
+}
+
+/** One line per device with the populated terminals that `is` picks: a machine has hundreds of them. */
+function populatedTerminals(doc: HarnessDocument, ruleId: string, what: string, is: (cav: Cavity) => boolean): Finding[] {
+  return doc.connectors.flatMap((conn): Finding[] => {
+    const list = sortedCavities(conn).filter((cav) => cav.status === 'populated' && is(cav))
+    if (!list.length) return []
+    const count = `${list.length} ${list.length === 1 ? 'terminal' : 'terminals'}`
+    return [
+      {
+        ruleId,
+        severity: 'warning',
+        message: `${conn.designator}: ${count} without ${what} (${list.map((cav) => cav.position).join(', ')})`,
+        refs: [{ kind: 'connector', id: conn.id }]
+      }
+    ]
+  })
+}
+
+/** For a PLC schematic, in place of `ruleUnconnectedPopulatedCavity`. A spare terminal is no error there. */
+function ruleOpenTerminals(doc: HarnessDocument): Finding[] {
+  const wired = wiredCavityIds(doc)
+  return populatedTerminals(doc, 'circuit-open-terminals', 'a wire', (cav) => !wired.has(cav.id))
+}
+
+/** For a PLC schematic, in place of `rulePopulatedWithoutPin`. */
+function ruleTerminalsWithoutPin(doc: HarnessDocument): Finding[] {
+  return populatedTerminals(doc, 'populated-without-pin', 'a pin part', (cav) => !cav.pin)
 }
 
 function ruleEmptyCavityWired(doc: HarnessDocument): Finding[] {
@@ -710,12 +739,27 @@ const STRUCTURAL_RULES: RuleFn[] = [
   ruleDuplicateDesignator
 ]
 
+/** Those about the layout of the formboard, and those that a PLC schematic has per device. */
+const FORMBOARD_RULES: RuleFn[] = [
+  ruleUnconnectedPopulatedCavity,
+  rulePopulatedWithoutPin,
+  ruleBranchPointDegree,
+  ruleSegmentLengthOffScale,
+  ruleUnroutedWire
+]
+
+const CIRCUIT_RULES: RuleFn[] = [
+  ruleOpenTerminals,
+  ruleTerminalsWithoutPin,
+  ...STRUCTURAL_RULES.filter((rule) => !FORMBOARD_RULES.includes(rule))
+]
+
 /**
- * Run all DRC rules against the document. Pass an optional catalog to enable
+ * Run all DRC rules for the document's drawing type. Pass an optional catalog to enable
  * catalog-dependent rules (stale-or-unresolved-partref).
  */
 export function runDrc(doc: HarnessDocument, catalog?: PartCatalog): Finding[] {
-  const findings: Finding[] = STRUCTURAL_RULES.flatMap((rule) => rule(doc))
+  const findings: Finding[] = (isCircuit(doc) ? CIRCUIT_RULES : STRUCTURAL_RULES).flatMap((rule) => rule(doc))
   const nets = computeNets(doc)
   findings.push(...ruleGaugeMismatchInNet(doc, nets))
   findings.push(...ruleColourMismatchInNet(doc, nets))
