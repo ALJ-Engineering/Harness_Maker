@@ -1,6 +1,6 @@
 import { wireRefIndex } from '../export/bom'
 import { either } from '../model/sameIds'
-import type { HarnessDocument, Id, Wire, WireColor } from '../model/schema'
+import type { Cable, HarnessDocument, Id, Wire, WireColor } from '../model/schema'
 import type { Label } from './texts'
 import type { CircuitCatalog } from './units'
 
@@ -68,37 +68,46 @@ export function wireNames(doc: HarnessDocument, catalog?: CircuitCatalog): WireN
   }
 }
 
+/** The wires that say they are in this cable, which does not list them. No table has a row for them. */
+export const coresNotListed = (doc: HarnessDocument, { id, coreWireIds, shield }: Cable): Wire[] =>
+  doc.wires.filter((w) => w.cableId === id && !coreWireIds.includes(w.id) && shield?.drainWireId !== w.id)
+
 /**
  * Each cable core as `CBL1 BK`, and the drain wire as `CBL1 drain`. Where the cable
  * has another core that `BK` could be, a core is called by its own name, and without
  * a clear one by its place: two cores with one text could be connected the wrong way
  * round. So could `core 2` and a core with the name `2`, and then the place is written
  * out. A second core of that colour counts without a wire too, if the library record
- * has it. A core of two cables gets both names.
+ * has it. A wire is in the cable it says, listed there or not, as in the wiring table.
+ * One that says none gets the names of all that list it.
  */
 function coreNames(doc: HarnessDocument, catalog?: CircuitCatalog): Map<Id, string> {
   const wires = new Map(doc.wires.map((w) => [w.id, w]))
   const names = new Map<Id, string[]>()
-  const add = (id: Id, name: string): void => void names.set(id, [...(names.get(id) ?? []), name])
   for (const cable of doc.cables) {
+    const add = (id: Id, name: string): void => {
+      if ((wires.get(id)?.cableId ?? cable.id) === cable.id) names.set(id, [...(names.get(id) ?? []), name])
+    }
     const inRecord = (cable.part && catalog?.part(cable.part.partNumber)?.cable?.cores) ?? []
-    const cores = cable.coreWireIds.map((id, i) => {
+    const listed = cable.coreWireIds.map((id, i) => ({ id, number: i + 1, place: `core ${i + 1}` }))
+    const others = coresNotListed(doc, cable).map(({ id }, i) => ({ id, number: NaN, place: `not listed ${i + 1}` }))
+    const cores = [...listed, ...others].map(({ id, number, place }) => {
       const wire = wires.get(id)
       const colour = wire ? colourText(wire.color) : ''
       const twice = inRecord.filter((c) => colourText({ base: c.color, stripes: c.stripes }) === colour).length > 1
       const name = wire?.coreName?.trim() ?? ''
-      return { id, colour, twice, name, place: `core ${i + 1}`, inWords: `${name || 'unnamed'}, place ${i + 1}` }
+      return { id, number, colour, twice, name, place, inWords: `${name || 'unnamed'}, ${place.replace('core', 'place')}` }
     })
     const hasNumber = (name: string, n: number): boolean => (name.match(/\d+/g) ?? []).some((digits) => Number(digits) === n)
     const drain = cable.shield?.drainWireId
-    if (drain) add(drain, `${cable.name} drain`)
-    cores.forEach((core, i) => {
+    if (drain && !cable.coreWireIds.includes(drain)) add(drain, `${cable.name} drain`)
+    for (const core of cores) {
       const rest = cores.filter((o) => o !== core)
-      const others = new Set(['drain', ...rest.flatMap((o) => [o.colour, o.name, o.place, o.inWords])])
-      const clear = [core.twice ? '' : core.colour, core.name].find((text) => text && !others.has(text))
-      const place = rest.some((o) => hasNumber(o.name, i + 1)) ? core.inWords : core.place
+      const taken = new Set(['drain', ...rest.flatMap((o) => [o.colour, o.name, o.place, o.inWords])])
+      const clear = [core.twice ? '' : core.colour, core.name].find((text) => text && !taken.has(text))
+      const place = rest.some((o) => hasNumber(o.name, core.number)) ? core.inWords : core.place
       add(core.id, `${cable.name} ${clear ?? place}`)
-    })
+    }
   }
   return new Map([...names].map(([id, list]) => [id, either(list)!]))
 }

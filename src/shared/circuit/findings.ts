@@ -3,7 +3,7 @@ import { wireRefIndex } from '../export/bom'
 import { CELL_COLUMNS, CELL_ROWS } from '../model/circuitLayout'
 import { endpointHandleId } from '../model/endpoints'
 import { computeNets } from '../model/nets'
-import { withOwnWireIds } from '../model/sameIds'
+import { sharing, withOwnWireIds } from '../model/sameIds'
 import type { HarnessDocument, Id, Rail, Wire } from '../model/schema'
 import { bodyOf } from '../print/names'
 import { unitName } from './edit'
@@ -12,7 +12,7 @@ import { sameIdFindings } from './sameIds'
 import { CONTACT_SYMBOLS, OPERATED_SYMBOLS } from './symbols/pins'
 import { listed } from './texts'
 import { railRefs, unitRef, wireRef } from './whole'
-import { wireTitle } from './wireNames'
+import { coresNotListed, wireTitle } from './wireNames'
 import { unplacedUnits } from './wires'
 
 /**
@@ -33,10 +33,11 @@ const finding = (rule: string, severity: Severity, message: string, refs: Entity
 const once = <T>(list: T[]): T[] => [...new Map(list.map((item) => [JSON.stringify(item), item])).values()]
 
 export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Finding[] {
-  const sameIds = sameIdFindings(doc, (wire) => {
+  const title = (wire: Wire): string => {
     const [from, to] = wire.ends.map((ep) => wireEndName(doc, ep))
     return wireTitle({ name: result.wire.name(wire), from, to })
-  })
+  }
+  const sameIds = sameIdFindings(doc, title)
   // Before there is a layout every wire would be a line, and none of them says what to do.
   const empty = circuitEmptyReason(doc)
   if (empty !== null) return [...sameIds, ...(doc.wires.length ? [finding('wire-not-drawn', 'error', empty, [])] : [])]
@@ -51,6 +52,7 @@ export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Fi
     ...sheetNotes(result, 'conflict', 'cell-conflict'),
     ...sheetNotes(result, undefined, 'crowded'),
     ...contactsWithoutCoil(doc, result),
+    ...strayCores(doc, title),
     ...takenNumbers(doc, result),
     ...sameNames(doc)
   ]
@@ -140,6 +142,22 @@ function contactsWithoutCoil(doc: HarnessDocument, { units }: CircuitResult): Fi
     const what = `${housing?.partNumber} has contacts but no coil or box, so the drawing cannot say what switches them`
     return [finding('contact-without-coil', 'warning', `${designator}: ${what}`, [{ kind: 'connector', id }])]
   })
+}
+
+/**
+ * The wires that no table has a row for: their cable is there, and does not list them.
+ * One with the id of another wire has its error already.
+ */
+function strayCores(given: HarnessDocument, title: (wire: Wire) => string): Finding[] {
+  const doc = withOwnWireIds(given)
+  const same = new Set(sharing(given.wires).flat())
+  const known = new Set(doc.wires.filter((_, i) => !same.has(given.wires[i])))
+  return doc.cables.flatMap((cable) =>
+    coresNotListed(doc, cable).filter((w) => known.has(w)).map((wire) => {
+      const why = `says that it is in cable ${cable.name}, which does not list it, so it is not in the wiring table`
+      return finding('core-not-listed', 'error', `Wire ${title(wire)} ${why}`, [wireRef(wire), { kind: 'cable', id: cable.id }])
+    })
+  )
 }
 
 /** As a person compares two names. */

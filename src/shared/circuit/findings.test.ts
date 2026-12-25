@@ -3,7 +3,9 @@ import type { HarnessDocument } from '../model/schema'
 import { emptyDocument } from '../model/document'
 import { LibraryCatalog } from '../parts/catalog'
 import { newLibraryPart, refOf, type LibraryCircuit, type LibraryPart } from '../parts/librarySchema'
+import { runDrc } from '../drc'
 import { drawingFindings } from '../print/drawingFindings'
+import { wiringTable } from '../print/tableData'
 import { planUnplace, type CircuitEdit } from './edit'
 import { circuitFindings } from './findings'
 import { circuitFixture } from './fixture'
@@ -268,6 +270,31 @@ describe('circuit-wire-number-taken', () => {
     expect(said()).toEqual(['circuit-wire-number-taken'])
     delete d.doc.drawing.type
     expect(said().filter((id) => id.startsWith('circuit-'))).toEqual([])
+  })
+})
+
+describe('cores that their cable does not list', () => {
+  it('circuit-core-not-listed: once for each, on the sheets and in no table', () => {
+    const d = generated()
+    const [cable] = d.doc.cables
+    const [first] = cable.coreWireIds.splice(0, 1)
+    const { drainWireId } = cable.shield!
+    delete cable.shield!.drainWireId
+    const rows = wiringTable(d.doc).rows.map((r) => r.notes).filter((n) => /core|drain/.test(String(n)))
+    expect(rows).toHaveLength(3)
+    const why = 'says that it is in cable CBL1, which does not list it, so it is not in the wiring table'
+    expect(lines(d)).toEqual([
+      `error core-not-listed: Wire CBL1 1 U1:U – M1:U ${why}`,
+      `error core-not-listed: Wire CBL1 not listed 2 CBL1 shield a – U1:PE2 ${why}`
+    ])
+    expect(refs(d)).toEqual([`wire ${first}, cable cable-CBL1`, `wire ${drainWireId}, cable cable-CBL1`])
+  })
+
+  it('is one line for a cable that is not there, by its id', () => {
+    const d = generated()
+    d.doc.wires[0].cableId = 'gone'
+    expect(lines(d)).toEqual([])
+    expect(runDrc(d.doc).filter((f) => f.severity === 'error').map((f) => f.ruleId)).toEqual(['dangling-member'])
   })
 })
 

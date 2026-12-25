@@ -1341,6 +1341,39 @@ describe('layoutCircuit, the numbers of the wires', () => {
     expect(placesOf(layoutCircuit(doc, catalog), wire.id)).toEqual([['W11 W3', 'CBL1 drain']])
   })
 
+  it('names a wire by the cable it says it is in, as the wiring table does', () => {
+    const other = (doc: HarnessDocument): void =>
+      void doc.cables.push({ id: 'cable-CBL2', name: 'CBL2', coreWireIds: [doc.cables[0].coreWireIds[0]] })
+    // A cable that lists the core of another one does not have it.
+    const { doc, catalog } = generated()
+    other(doc)
+    const [core, second] = doc.cables[0].coreWireIds
+    expect(conductorOf(doc, core)[0]).toBe('CBL1')
+    expect(placesOf(layoutCircuit(doc, catalog), core)[0]).toContain('CBL1 BK')
+    expect(placesOf(layoutCircuit(doc, catalog), core)[0].join()).not.toContain('CBL2')
+
+    // One that its cable does not list has no row there, and still a name of its own on the sheets.
+    const names = (list: (doc: HarnessDocument) => void): string[] => {
+      const made = generated()
+      list(made.doc)
+      const result = layoutCircuit(made.doc, made.catalog)
+      return [core, second].map((id) => {
+        const [texts] = placesOf(result, id)
+        return texts.slice(texts.findIndex((t) => t.startsWith('CBL'))).join(' ')
+      })
+    }
+    expect(names((d) => d.cables[0].coreWireIds.shift())).toEqual(['CBL1 BK', 'CBL1 BN'])
+    expect(names((d) => (other(d), d.cables[0].coreWireIds.shift()))).toEqual(['CBL1 BK', 'CBL1 BN'])
+    // Two of one colour without a name.
+    const same = (d: HarnessDocument): void => {
+      d.cables[0].coreWireIds.shift()
+      for (const wire of d.wires.filter((w) => [core, second].includes(w.id))) Object.assign(wire, { color: { base: 'BK' }, coreName: undefined })
+    }
+    expect(names(same)).toEqual(['CBL1 not listed 1', 'CBL1 core 1'])
+    // A core that is said to be the drain as well. The real drain, black too, is now one that is not listed.
+    expect(names((d) => (d.cables[0].shield!.drainWireId = core))).toEqual(['CBL1 1', 'CBL1 BN'])
+  })
+
   it('breaks the row of a link after the number, not inside what follows it', () => {
     const rows = (a: string, b: string): string[] => {
       const { doc, catalog } = machine([lamp('H1', 0, 0)], [[a, b]], [['+24 V', 'top', `${a} ${b}`]])
