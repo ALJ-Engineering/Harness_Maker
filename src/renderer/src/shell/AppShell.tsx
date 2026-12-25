@@ -512,8 +512,8 @@ export function AppShell(): React.JSX.Element {
   // panes, so it reads that through a ref. The library is listed fresh per call:
   // a part an agent has just added with `library_put` must resolve without
   // waiting for `usePartsLibrary`'s re-list.
-  const mcpRef = useRef({ addDropPos, jumpTarget, handleDrcSelect, images: parts.images })
-  mcpRef.current = { addDropPos, jumpTarget, handleDrcSelect, images: parts.images }
+  const mcpRef = useRef({ addDropPos, jumpViews, jumpTarget, handleDrcSelect, images: parts.images })
+  mcpRef.current = { addDropPos, jumpViews, jumpTarget, handleDrcSelect, images: parts.images }
   useEffect(
     () =>
       window.api.onMcpCall((name, args) =>
@@ -521,6 +521,7 @@ export function AppShell(): React.JSX.Element {
           library: listLibrary,
           images: () => mcpRef.current.images,
           placeAt: () => mcpRef.current.addDropPos(),
+          views: () => mcpRef.current.jumpViews,
           select: (ref) => {
             if (!mcpRef.current.jumpTarget(ref)) return false
             mcpRef.current.handleDrcSelect(ref)

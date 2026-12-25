@@ -30,6 +30,19 @@ describe('BottomBar', () => {
     expect(html).toMatch(/<span class="chip__wrap" title="[^"]*Schematic or Formboard view[^"]*"><button[^>]*disabled=""[^>]*aria-label="Add"/)
   })
 
+  it('says that the total of a partly typed PLC project is partial, and only that', () => {
+    const doc = demoDocument()
+    const chip = (): string => bar({ doc }).match(/<span class="chip chip--stats".*?<\/span>(?=<\/div>)/)![0]
+    doc.wires[0].specifiedLengthMm = 200
+    expect(chip()).not.toContain('partial')
+    doc.drawing.type = 'circuit'
+    expect(chip()).toContain('200 mm partial<')
+    expect(chip()).toContain('title="Wires · total of the cut lengths that are known, not all are · sheet"')
+    delete doc.wires[0].specifiedLengthMm
+    expect(chip()).not.toContain('partial')
+    expect(chip()).toContain('title="Wires · total cut length · sheet"')
+  })
+
   it('can on a canvas', () => {
     expect(bar()).not.toContain('disabled')
     expect(bar()).not.toContain('chip__wrap')

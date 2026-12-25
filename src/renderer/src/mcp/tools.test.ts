@@ -58,6 +58,7 @@ function ctx(over: Partial<ToolContext> = {}): ToolContext {
     library: async () => LIB,
     images: () => ({}),
     placeAt: () => ({ x: 100, y: 50 }),
+    views: () => ['schematic'],
     select: (ref) => (selected.push(ref), true),
     save: async (path, text) => (saved.push({ path, text }), path),
     ...over
@@ -497,7 +498,20 @@ describe('select', () => {
   it('refuses an unknown name, and one no visible pane can draw', async () => {
     expect(errors(await call('select', { ref: 'X1' }))[0]).toMatch(/nothing named 'X1'/)
     ok(await call('apply_ops', { ops: twoWired }))
-    expect(errors(await call('select', { ref: 'X1' }, ctx({ select: () => false })))[0]).toMatch(/not drawn in the visible view/)
+    expect(errors(await call('select', { ref: 'X1' }, ctx({ select: () => false })))).toEqual([
+      'X1 is not drawn in the visible view(s) — a segment or branch point shows on the formboard, a wire in the schematic'
+    ])
+  })
+
+  it('says that a PLC schematic view has nothing to select, and which views have', async () => {
+    ok(await call('apply_ops', { ops: twoWired }))
+    const wireId = s().doc.wires[0].id
+    for (const views of [['circuit'], ['circuit', 'formboard']] as const)
+      expect(errors(await call('select', { ref: wireId }, ctx({ views: () => views, select: () => false })))).toEqual([
+        `${wireId} cannot be selected: the PLC schematic view has nothing to select. The Schematic view has the bodies and wires, the Formboard view the bodies, segments and branch points.`
+      ])
+    // A pane beside it that draws the element is enough.
+    ok(await call('select', { ref: 'X1' }, ctx({ views: () => ['circuit', 'schematic'] })))
   })
 })
 

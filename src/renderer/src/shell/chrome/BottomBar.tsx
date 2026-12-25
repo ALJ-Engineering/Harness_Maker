@@ -182,10 +182,13 @@ export function BottomBar({
           )}
           <span className="chip__mute">DRC</span>
         </button>
-        <span className="chip chip--stats" title="Wires · total cut length · sheet">
+        <span
+          className="chip chip--stats"
+          title={`Wires · ${stats.partial ? 'total of the cut lengths that are known, not all are' : 'total cut length'} · sheet`}
+        >
           {stats.wires} wires
           <span className="chip__sep" />
-          {formatLength(stats.totalLengthMm)}
+          {formatLength(stats.totalLengthMm) + (stats.partial ? ' partial' : '')}
           <span className="chip__sep" />
           {stats.sheetLabel}
         </span>

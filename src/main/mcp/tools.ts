@@ -238,7 +238,7 @@ A PLC schematic is laid out with the ops below, usually in this order. A unit is
     description:
       'Select an element in the editor so the user can see what you mean: a designator, a cable name, or a segment / branch ' +
       'point / wire id. Does not pan or zoom; refused when no visible view draws it (segments and branch points are on the ' +
-      'formboard, wires in the schematic).',
+      'formboard, wires in the schematic; the PLC schematic view has nothing to select).',
     inputSchema: object({ ref: string }, ['ref'])
   },
   {

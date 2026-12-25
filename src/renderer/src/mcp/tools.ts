@@ -6,7 +6,7 @@ import { computeFormboard } from '@shared/model/formboard'
 import { serializeDocument } from '@shared/model/serialize'
 import type { PartImages } from '@shared/print/picture'
 import type { ToolOutcome } from '@shared/mcp'
-import { useHarnessStore } from '../store'
+import { useHarnessStore, type PaneView } from '../store'
 import { obj, oneOf, parseBatch, parseOps, str, text, type Check, type FieldSpec } from '../../../cli/ops'
 import { runOps } from '../../../cli/batch'
 import { checkDocument } from '../../../cli/check'
@@ -34,6 +34,8 @@ export interface ToolContext {
   images: () => PartImages
   /** Formboard mm where `apply_ops` places new bodies — the focused pane's centre. */
   placeAt: () => Vec2
+  /** The views on screen. */
+  views: () => readonly PaneView[]
   /** Select an element in the shell; false when no visible pane can draw it. */
   select: (ref: EntityRef) => boolean
   /** Write the serialised document to `path`; resolves to the path written. */
@@ -371,8 +373,13 @@ function select(ref: string, ctx: ToolContext): ToolOutcome {
   ]
   if (hits.length === 0) return refuse(`nothing named '${ref}' (a designator, cable name, or a segment / branch point / wire id)`)
   if (hits.length > 1) return refuse(`'${ref}' names ${hits.length} elements; cannot tell which one is meant`)
-  if (!ctx.select(hits[0])) return refuse(`${ref} is not drawn in the visible view(s) — a segment or branch point shows on the formboard, a wire in the schematic`)
-  return done({ selected: ref, kind: hits[0].kind })
+  if (ctx.select(hits[0])) return done({ selected: ref, kind: hits[0].kind })
+  if (ctx.views().includes('circuit'))
+    return refuse(
+      `${ref} cannot be selected: the PLC schematic view has nothing to select. The Schematic view has the bodies and wires, ` +
+        'the Formboard view the bodies, segments and branch points.'
+    )
+  return refuse(`${ref} is not drawn in the visible view(s) — a segment or branch point shows on the formboard, a wire in the schematic`)
 }
 
 async function save(ctx: ToolContext): Promise<ToolOutcome> {

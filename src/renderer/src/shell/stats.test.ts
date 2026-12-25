@@ -116,4 +116,21 @@ describe('docStats on a circuit project', () => {
     doc.wires[0].specifiedLengthMm = 200
     expect(docStats(doc).totalLengthMm).toBe(200)
   })
+
+  it('is partial with some lengths typed, not with none or all', () => {
+    const doc = demoDocument()
+    doc.drawing.type = 'circuit'
+    expect(docStats(doc).partial).toBe(false)
+    doc.wires[0].specifiedLengthMm = 200
+    expect(docStats(doc).partial).toBe(true)
+    for (const w of doc.wires) w.specifiedLengthMm = 200
+    for (const c of doc.cables) c.specifiedLengthMm = 200
+    expect(docStats(doc).partial).toBe(false)
+  })
+
+  it('is never partial on a formboard, which adds nothing for an unknown length', () => {
+    const doc = demoDocument()
+    doc.cables.push({ id: 'cab-unknown', name: 'CAN-unknown', coreWireIds: [] })
+    expect(docStats(doc).partial).toBe(false)
+  })
 })
