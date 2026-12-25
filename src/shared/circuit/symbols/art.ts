@@ -43,6 +43,9 @@ const makeContact: Shape[] = [line(20, 7.5, 20, 16), line(20, 30, 20, 22.5, 16.7
 /** The blade rests on the seat, which it leaves when it moves to the right. */
 const breakContact: Shape[] = [line(20, 7.5, 20, 16, 23.25, 16), line(20, 30, 20, 22.5, 24, 14.5)]
 
+/** The button of a push button, at the end of its rod. */
+const button = line(10.5, 16.75, 9, 16.75, 9, 21.75, 10.5, 21.75)
+
 /** Three make contacts that move together, a little lower to leave the name its room. */
 const poles: Shape[] = [
   ...[7.5, 20, 32.5].flatMap((x) => [line(x, 7.5, x, 17), line(x, 30, x, 22.5, x - 2.5, 17)]),
@@ -64,7 +67,8 @@ const SYMBOL_ART: Record<Exclude<UnitSymbol, 'box'>, Shape[]> = {
   nc: breakContact,
   // The common contact is at the top: its blade rests on the seat of `nc` and moves over to `no`.
   changeover: [line(20, 7.5, 20, 15, 24, 23), line(20, 30, 20, 21.5), line(32.5, 30, 32.5, 21.5, 23.25, 21.5)],
-  pushbutton: [...makeContact, link(9, 19.25, 18.38, 19.25), line(10.5, 16.75, 9, 16.75, 9, 21.75, 10.5, 21.75)],
+  pushbutton: [...makeContact, link(9, 19.25, 18.38, 19.25), button],
+  'pushbutton-nc': [...breakContact, link(9, 19.25, 21.63, 19.25), button],
   estop: [...breakContact, link(8.88, 19.25, 21.63, 19.25), line(...arc(10.25, 19.25, 3.25, 115, 245), 8.88, 22.2)],
   lamp: [...leads(15.75, 22.25), { circle: [20, 19, 3.25] }, ...cross(20, 19, 2.3)],
   fuse: [{ rect: [18.5, 15, 3, 7.5] }, line(20, 7.5, 20, 30)],

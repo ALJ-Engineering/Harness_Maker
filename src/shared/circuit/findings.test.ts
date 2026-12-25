@@ -196,6 +196,7 @@ describe('circuitFindings, one fault each', () => {
     ['breaker3', 0],
     ['estop', 0],
     ['pushbutton', 0],
+    ['pushbutton-nc', 0],
     // A lamp switches nothing.
     ['lamp', 1]
   ] as const)('circuit-contact-without-coil: a contact beside the symbol %s', (symbol, count) => {

@@ -223,6 +223,16 @@ describe('connector circuit block (library 1.4.0)', () => {
     expect(circuitErrors(block, positions)).toEqual([])
   })
 
+  it('takes a normally closed push button with the pins of nc, and says which one is missing', () => {
+    const block = (pins: Record<string, string>, symbol = 'pushbutton-nc') => ({ units: [{ key: 'b', symbol, pins }] })
+    const whole = block({ '1': '21', '2': '22' })
+    expect(parsed(whole)).toEqual(whole)
+    expect(circuitErrors(whole, positions)).toEqual([])
+    const said = circuitErrors(block({ '1': '21' }), positions)
+    expect(said).toHaveLength(1)
+    expect(said).toEqual(circuitErrors(block({ '1': '21' }, 'nc'), positions))
+  })
+
   // [what is wrong, the bad unit, what circuitErrors says about it]
   const badUnits: [string, unknown, string][] = [
     ['not an object', 'x', 'circuit unit #3: not an object'],

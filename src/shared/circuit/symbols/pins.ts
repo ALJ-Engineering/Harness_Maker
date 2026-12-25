@@ -13,7 +13,7 @@ export interface SymbolPin {
 
 /** `box` has no fixed pins: its record lists cavities by side. */
 export type SymbolName =
-  | 'box' | 'plc-input' | 'sensor3' | 'coil' | 'no' | 'nc' | 'changeover' | 'pushbutton'
+  | 'box' | 'plc-input' | 'sensor3' | 'coil' | 'no' | 'nc' | 'changeover' | 'pushbutton' | 'pushbutton-nc'
   | 'estop' | 'lamp' | 'fuse' | 'resistor' | 'diode' | 'battery' | 'motor1' | 'motor3' | 'contact3'
   | 'breaker1' | 'breaker3' | 'pe'
 
@@ -34,6 +34,7 @@ export const SYMBOL_PINS: Record<Exclude<SymbolName, 'box'>, Record<string, Symb
   no: twoPole,
   nc: twoPole,
   pushbutton: twoPole,
+  'pushbutton-nc': twoPole,
   estop: twoPole,
   lamp: twoPole,
   fuse: twoPole,
@@ -54,4 +55,4 @@ export const SYMBOL_PINS: Record<Exclude<SymbolName, 'box'>, Record<string, Symb
 /** The symbols a coil switches. */
 export const CONTACT_SYMBOLS: readonly SymbolName[] = ['no', 'nc', 'changeover', 'contact3']
 /** These switch the contacts of their own part: they are operated by hand, or trip by themselves. */
-export const OPERATED_SYMBOLS: readonly SymbolName[] = ['breaker1', 'breaker3', 'estop', 'pushbutton']
+export const OPERATED_SYMBOLS: readonly SymbolName[] = ['breaker1', 'breaker3', 'estop', 'pushbutton', 'pushbutton-nc']

@@ -234,6 +234,17 @@ describe('symbolSvg', () => {
     })
   })
 
+  it('draws a normally closed push button as the contact of nc with the button of pushbutton', () => {
+    const shapes = (symbol: UnitSymbol): string[] => symbolSvg(unitOf(symbol)).match(/<(polyline|rect|circle)[^>]*>/g)!
+    const [closed, open] = [shapes('pushbutton-nc'), shapes('pushbutton')]
+    expect(closed).toEqual(expect.arrayContaining(shapes('nc')))
+    const own = closed.filter((s) => !shapes('nc').includes(s))
+    const button = open.filter((s) => !shapes('no').includes(s))
+    // The same two lines, but for where the rod meets the blade.
+    expect([own.length, button.length]).toEqual([2, 2])
+    expect(own.filter((s) => button.includes(s))).toHaveLength(1)
+  })
+
   it.each(['box', ...FIXED] as const)('%s stays in its rectangle', (symbol) => {
     const unit = unitOf(symbol)
     const rect = unitRect(unit, 0, 0)!

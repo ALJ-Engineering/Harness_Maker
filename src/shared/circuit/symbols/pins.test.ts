@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CONTACT_SYMBOLS, SYMBOL_PINS } from './pins'
+import { CONTACT_SYMBOLS, OPERATED_SYMBOLS, SYMBOL_PINS } from './pins'
 
 describe('SYMBOL_PINS', () => {
   const all = Object.entries(SYMBOL_PINS).flatMap(([symbol, pins]) =>
@@ -20,7 +20,8 @@ describe('SYMBOL_PINS', () => {
     const names = Object.fromEntries(Object.entries(SYMBOL_PINS).map(([s, pins]) => [s, Object.keys(pins).join(' ')]))
     const two = '1 2'
     expect(names).toEqual({
-      coil: two, no: two, nc: two, pushbutton: two, estop: two, lamp: two, fuse: two, resistor: two, breaker1: two,
+      coil: two, no: two, nc: two, pushbutton: two, 'pushbutton-nc': two, estop: two, lamp: two, fuse: two, resistor: two,
+      breaker1: two,
       diode: 'a k',
       battery: 'plus minus',
       'plc-input': 'in',
@@ -47,7 +48,8 @@ describe('SYMBOL_PINS', () => {
     expect(SYMBOL_PINS.motor3.pe).toEqual({ x: 35, y: 20, dir: 'right' })
   })
 
-  it('names the contact symbols', () => {
+  it('names the contact symbols, and those that a hand or a fault operates', () => {
     expect(CONTACT_SYMBOLS).toEqual(['no', 'nc', 'changeover', 'contact3'])
+    expect(OPERATED_SYMBOLS).toEqual(['breaker1', 'breaker3', 'estop', 'pushbutton', 'pushbutton-nc'])
   })
 })

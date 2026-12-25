@@ -177,7 +177,9 @@ In it, devices are connectors and potentials are splices.
 A unit is written `K1.coil`, or `K1` for the whole device. A splice or free terminal is its
 designator, and a cable shield is `CBL1.shield:a`. `harness show` lists the units by these names.
 A device's units come from the `circuit` block of its library record; without one it is a box,
-`K1.device`.
+`K1.device`. A unit's symbol is `box`, `coil`, `no`, `nc`, `changeover`, `contact3`, `pushbutton`,
+`pushbutton-nc`, `estop`, `breaker1`, `breaker3`, `lamp`, `fuse`, `resistor`, `diode`, `battery`,
+`motor1`, `motor3`, `sensor3`, `plc-input` or `pe`.
 
 ```json
 [
