@@ -168,6 +168,14 @@ describe('buildDrawingSet for a PLC schematic', () => {
     expect(buildDrawingSet(doc, A4, {}, {}, catalog, layout).circuit).not.toBe(layout)
   })
 
+  it('takes a file that has a field called layout for the document it is', () => {
+    const sheet = sheetMm({ paper: 'A3', orientation: 'landscape' })
+    for (const doc of [demoDocument(), generatedFixture().doc]) {
+      const withField = { ...doc, layout: {} } as HarnessDocument
+      expect(buildDrawingSet(withField, sheet, {}).pageCount).toBe(buildDrawingSet(doc, sheet, {}).pageCount)
+    }
+  })
+
   it('has as many pages as counted beforehand', () => {
     const { doc, catalog } = generatedFixture()
     expect(circuitSetPageCount(doc, layoutCircuit(doc, catalog), {})).toBe(build(doc, catalog).pageCount)

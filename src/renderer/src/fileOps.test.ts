@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { loadFromText, withDataUris, skippedPictureLine, useFileOps } from './fileOps'
+import { buildExport, loadFromText, withDataUris, skippedPictureLine, useFileOps } from './fileOps'
 import { useHarnessStore } from './store'
 import { circuitFixture, generatedFixture } from '@shared/circuit/fixture'
 import { circuitEmptyReason } from '@shared/circuit/layout'
@@ -35,6 +35,13 @@ describe('loadFromText — the open() pipeline', () => {
     expect(doc.labels).toEqual([])
     expect(load.onDiskDoc).toBeDefined()
     expect(serializeDocument(load.onDiskDoc!)).toBe(text) // exactly what is on disk
+  })
+
+  it('keeps a field that the program does not know, also one called layout, and the file still exports', () => {
+    const text = serializeDocument({ ...demoDocument(), layout: {} } as HarnessDocument)
+    const { doc } = loadFromText(text)
+    expect('layout' in doc).toBe(true)
+    expect(buildExport(doc).pageCount).toBe(buildExport(demoDocument()).pageCount)
   })
 
   it('propagates a parse error', () => {

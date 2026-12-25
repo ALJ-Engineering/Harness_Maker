@@ -222,7 +222,8 @@ export function buildDrawingSet(
   images: PartImages = {},
   catalog?: CircuitCatalog
 ): DrawingSetOutput {
-  const { doc, layout } = 'layout' in given ? given : { doc: given, layout: undefined }
+  // Asked by a field that every document has: a file may have a field of its own called `layout`.
+  const { doc, layout } = 'connectors' in given ? { doc: given, layout: undefined } : given
   const tb = doc.drawing.titleBlock
   const docSheet = sheetMm(DOCUMENT_PAGE_SHEET)
 

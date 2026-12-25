@@ -58,7 +58,7 @@ export function buildExport(
   branding: PrintBranding = {},
   catalog?: CircuitCatalog
 ): DrawingSetOutput {
-  const { drawing } = 'layout' in given ? given.doc : given
+  const { drawing } = 'connectors' in given ? given : given.doc
   return buildDrawingSet(given, sheetMm(drawing.sheet), branding, images, catalog)
 }
 
