@@ -211,6 +211,66 @@ describe('circuitFindings, one fault each', () => {
   })
 })
 
+describe('circuit-wire-number-taken', () => {
+  /** The fixture with markers, as `[wire id, text]`. Its wires are w1 to w33, and w11 to w15 are the cores and the drain of CBL1. */
+  const marked = (...markers: [string, string][]): Drawing => {
+    const d = generated()
+    d.doc.labels = markers.map(([wireId, text], i) => ({ id: `l${i}`, target: { type: 'wire', wireId }, kind: 'wireMarker', text, pos: { x: 0, y: 0 } }))
+    return d
+  }
+
+  it('is a cable that is called like a wire', () => {
+    const d = generated()
+    d.doc.cables[0].name = 'W7'
+    expect(lines(d)).toEqual(['warning wire-number-taken: Cable W7 has the same name as wire W7 (K1:2 – U1:L1).'])
+    expect(refs(d)).toEqual(['cable cable-CBL1, wire w7'])
+    d.doc.cables[0].name = ' w7 '
+    expect(lines(d)).toEqual(['warning wire-number-taken: Cable w7 has the same name as wire W7 (K1:2 – U1:L1).'])
+    // There are 28 wires with a number.
+    for (const name of ['W', 'W29', 'W07', 'CW7']) {
+      d.doc.cables[0].name = name
+      expect(lines(d), name).toEqual([])
+    }
+  })
+
+  it('is a marker with the number of another wire, on a core, a drain or a loose wire', () => {
+    const d = marked(['w12', 'W9'], ['w15', ' w9 '], ['w2', 'W9'], ['w1', 'M-101'])
+    expect(lines(d)).toEqual([
+      'warning wire-number-taken: The marker W9 on CBL1 BN is the number of another wire (K1:6 – U1:L3).',
+      'warning wire-number-taken: The marker w9 on CBL1 drain is the number of another wire (K1:6 – U1:L3).',
+      'warning wire-number-taken: The marker W9 on W2 is the number of another wire (K1:6 – U1:L3).'
+    ])
+    expect(refs(d)).toEqual(['wire w12, wire w9', 'wire w15, wire w9', 'wire w2, wire w9'])
+    // A core whose cable is gone has no name.
+    const lost = marked(['w33', 'W9'])
+    lost.doc.wires.find((w) => w.id === 'w33')!.cableId = 'gone'
+    expect(lines(lost)).toEqual(['warning wire-number-taken: The marker W9 on B1:4 – A1:I2 is the number of another wire (K1:6 – U1:L3).'])
+  })
+
+  it('is one line for each text', () => {
+    expect(lines(marked(['w2', 'W9'], ['w2', 'W9 '], ['w2', 'W3']))).toEqual([
+      'warning wire-number-taken: The marker W9 on W2 is the number of another wire (K1:6 – U1:L3).',
+      'warning wire-number-taken: The marker W3 on W2 is the number of another wire (XL3 – Q1:5).'
+    ])
+  })
+
+  it('is not a marker with the number of its own wire, nor another kind of label', () => {
+    // W11 is not w11, as the cores have no numbers.
+    expect(lines(marked(['w2', 'W2'], ['w3', ' w3'], ['w16', 'W11'], ['w12', ''], ['gone', 'W3']))).toEqual([])
+    const flag = marked(['w2', 'W9'])
+    flag.doc.labels[0].kind = 'flag'
+    expect(lines(flag)).toEqual([])
+  })
+
+  it('is only for PLC schematics', () => {
+    const d = marked(['w2', 'W9'])
+    const said = (): string[] => drawingFindings(d.doc, { catalog: new LibraryCatalog(d.parts) }).map((f) => f.ruleId)
+    expect(said()).toEqual(['circuit-wire-number-taken'])
+    delete d.doc.drawing.type
+    expect(said().filter((id) => id.startsWith('circuit-'))).toEqual([])
+  })
+})
+
 describe('circuitFindings, a symbol that got wider', () => {
   /** Four terminals on top of A1.supply, three of them new in the library: it now runs into Q1. */
   function widened(): Drawing {

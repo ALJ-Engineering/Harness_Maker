@@ -1,13 +1,14 @@
 import type { EntityRef, Finding, Severity } from '../drc/types'
+import { wireRefIndex } from '../export/bom'
 import { CELL_COLUMNS, CELL_ROWS } from '../model/circuitLayout'
 import { endpointHandleId } from '../model/endpoints'
 import { computeNets } from '../model/nets'
-import type { HarnessDocument, Id, Rail } from '../model/schema'
+import type { HarnessDocument, Id, Rail, Wire } from '../model/schema'
 import { bodyOf } from '../print/names'
 import { unitName } from './edit'
-import { circuitEmptyReason, type CircuitResult } from './layout'
+import { circuitEmptyReason, wireEndName, type CircuitResult } from './layout'
 import { CONTACT_SYMBOLS, OPERATED_SYMBOLS } from './symbols/pins'
-import { railRefs, unitRef } from './whole'
+import { railRefs, unitRef, wireRef } from './whole'
 import { wireTitle } from './wireNames'
 import { unplacedUnits } from './wires'
 
@@ -24,6 +25,9 @@ const finding = (rule: string, severity: Severity, message: string, refs: Entity
   message,
   refs
 })
+
+/** Without those that are the same as one before. */
+const once = <T>(list: T[]): T[] => [...new Map(list.map((item) => [JSON.stringify(item), item])).values()]
 
 /** `a`, `a and b`, `a, b and c`. */
 const listed = (names: string[]): string =>
@@ -42,7 +46,8 @@ export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Fi
     ...unknownUnits(doc, result),
     ...sheetNotes(result, 'conflict', 'cell-conflict'),
     ...sheetNotes(result, undefined, 'crowded'),
-    ...contactsWithoutCoil(doc, result)
+    ...contactsWithoutCoil(doc, result),
+    ...takenNumbers(doc, result)
   ]
 }
 
@@ -115,10 +120,9 @@ function unknownUnits(doc: HarnessDocument, { units }: CircuitResult): Finding[]
  * `notDrawn`. The two arrows of a wire can give the same note, which is one finding.
  */
 function sheetNotes({ sheets }: CircuitResult, kind: 'conflict' | undefined, rule: string): Finding[] {
-  return sheets.flatMap(({ number, notes }) => {
-    const once = new Map(notes.filter((n) => n.kind === kind).map((n) => [JSON.stringify([n.text, n.refs]), n]))
-    return [...once.values()].map((n) => finding(rule, 'warning', `Sheet ${number}: ${n.text}`, n.refs))
-  })
+  return sheets.flatMap(({ number, notes }) =>
+    once(notes.filter((n) => n.kind === kind)).map((n) => finding(rule, 'warning', `Sheet ${number}: ${n.text}`, n.refs))
+  )
 }
 
 /** The devices whose record has contacts, and nothing that switches them. */
@@ -131,4 +135,29 @@ function contactsWithoutCoil(doc: HarnessDocument, { units }: CircuitResult): Fi
     const what = `${housing?.partNumber} has contacts but no coil or box, so the drawing cannot say what switches them`
     return [finding('contact-without-coil', 'warning', `${designator}: ${what}`, [{ kind: 'connector', id }])]
   })
+}
+
+/** The cables and markers with the number of another wire: on the sheets, `W7 BK` of a cable W7 looks like wire W7. */
+function takenNumbers(doc: HarnessDocument, { wire: names }: CircuitResult): Finding[] {
+  const plain = (text: string): string => text.trim().toLowerCase()
+  const byId = new Map(doc.wires.map((w) => [w.id, w]))
+  const numbers = wireRefIndex(doc)
+  const byNumber = new Map([...numbers].map(([id, number]) => [plain(number), byId.get(id)!]))
+  const ends = (wire: Wire): string => wire.ends.map((ep) => wireEndName(doc, ep)).join(' – ')
+
+  const cables = doc.cables.flatMap(({ id, name }) => {
+    const wire = byNumber.get(plain(name))
+    if (!wire) return []
+    const message = `Cable ${name.trim()} has the same name as wire ${numbers.get(wire.id)} (${ends(wire)}).`
+    return [finding('wire-number-taken', 'warning', message, [{ kind: 'cable', id }, wireRef(wire)])]
+  })
+  const markers = doc.labels.flatMap(({ kind, target, text }) => {
+    const on = kind === 'wireMarker' && target.type === 'wire' ? byId.get(target.wireId) : undefined
+    const wire = byNumber.get(plain(text))
+    if (!on || !wire || wire === on) return []
+    const message = `The marker ${text.trim()} on ${names.name(on) || ends(on)} is the number of another wire (${ends(wire)}).`
+    return [finding('wire-number-taken', 'warning', message, [wireRef(on), wireRef(wire)])]
+  })
+  // The sheets print two equal markers of a wire once.
+  return [...cables, ...once(markers)]
 }

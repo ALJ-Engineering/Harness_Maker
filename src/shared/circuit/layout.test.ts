@@ -882,7 +882,8 @@ describe('layoutCircuit, the cores of a cable', () => {
       result.sheets
         .flatMap((s) => {
           const own = textsOf(s, `wire:${id}`)
-          return own.length ? [own.filter((t) => t.startsWith('CBL1')).join(' and ')] : []
+          // It is the last of them, and may take several lines.
+          return own.length ? [own.slice(own.findIndex((t) => t.startsWith('CBL1'))).join(' ')] : []
         })
         .join(' | ')
     )
@@ -917,6 +918,16 @@ describe('layoutCircuit, the cores of a cable', () => {
       expect(new Set(texts).size, texts.join()).toBe(4)
     }
     expect(named(withCores(cases[0]))).toEqual(['CBL1 core 1', 'CBL1 2', 'CBL1 3', 'CBL1 GNYE'])
+  })
+
+  it('gives no place that could be the name of another core', () => {
+    const texts = (...names: (string | undefined)[]): string[] => named(withCores(names.map((name) => ['BK', name])))
+    expect(texts('2', undefined, '4', '5')).toEqual(['CBL1 2', 'CBL1 unnamed, place 2', 'CBL1 4', 'CBL1 5'])
+    // Nor could it where the name only has that number in it, or belongs to a core that is called by its colour.
+    expect(texts('Black-02', ' ', 'L3', undefined)).toEqual(['CBL1 Black-02', 'CBL1 unnamed, place 2', 'CBL1 L3', 'CBL1 core 4'])
+    expect(named(withCores([['BK', '12'], ['BK'], ['GY', '2'], ['BK', '4']]))[1]).toBe('CBL1 unnamed, place 2')
+    // Two of one name keep it, as it is on both of them.
+    expect(texts('Black', 'Black', '1', '4')).toEqual(['CBL1 Black, place 1', 'CBL1 core 2', 'CBL1 1', 'CBL1 4'])
   })
 
   it('counts a core of the cable that has no wire', () => {
@@ -1091,12 +1102,43 @@ describe('layoutCircuit, the numbers of the wires', () => {
     expect(layoutCircuit(gone, catalog).notDrawn).toMatchObject([{ wireId: id, name: 'CBL1 drain', from: 'CBL1 shield a' }])
   })
 
+  it('puts the marker of a core or a drain after its name, in one label', () => {
+    const cores = (text: string, motorAt?: [number, number, number]): string[][][] => {
+      const { doc, catalog } = generated()
+      const [cable] = doc.cables
+      const ids = [cable.coreWireIds[1], cable.shield!.drainWireId!]
+      doc.labels = ids.map((wireId, i) => ({ id: `l${i}`, target: { type: 'wire', wireId }, kind: 'wireMarker', text, pos: { x: 0, y: 0 } }))
+      const result = layoutCircuit(motorAt ? move(doc, catalog, 'M1.motor', motorAt) : doc, catalog)
+      expect(crowded(result)).toEqual([])
+      // Whatever the lines, they are on one side of the wire and follow each other.
+      for (const { texts, wires } of result.sheets)
+        for (const id of ids) {
+          const own = texts.filter((t) => t.of === `wire:${id}`)
+          if (own.length < 2 || wires.some((w) => w.wireId === id && w.arrow)) continue
+          const across = (t: PlacedText): number => (t.rotated ? t.box.x : t.box.y)
+          expect(across(own[1]) - across(own[0])).toBeCloseTo(2.42, 1)
+        }
+      return ids.map((id) => placesOf(result, id))
+    }
+    // `W3` alone would be the third wire of the cut list.
+    expect(cores('W3')).toEqual([[['CBL1 BN W3']], [['CBL1 drain W3']]])
+    expect(cores('W3', [4, 7, 2])[0]).toEqual([
+      [expect.stringMatching(/ ▸ /), 'CBL1 BN W3'],
+      [expect.stringMatching(/ ▸ /), 'CBL1 BN W3']
+    ])
+    expect(cores('MOTOR 1 PHASE V')[0]).toEqual([['CBL1 BN', 'MOTOR 1', 'PHASE V']])
+    // One that is the core's name stands once.
+    expect(cores('CBL1 BN')[0]).toEqual([['CBL1 BN']])
+  })
+
   it('gives a drain without a cable the number it has in the wiring table', () => {
     const { doc, catalog } = generated()
     const wire = doc.wires.find((w) => w.id === doc.cables[0].shield!.drainWireId)!
     delete wire.cableId
     expect(conductorOf(doc, wire.id)).toEqual(['W11', 'Black'])
     expect(placesOf(layoutCircuit(doc, catalog), wire.id)).toEqual([['W11 BK 0.5 mm²', 'CBL1 drain']])
+    doc.labels = [{ id: 'l1', target: { type: 'wire', wireId: wire.id }, kind: 'wireMarker', text: 'W3', pos: { x: 0, y: 0 } }]
+    expect(placesOf(layoutCircuit(doc, catalog), wire.id)).toEqual([['W11 W3', 'CBL1 drain']])
   })
 
   it('breaks the row of a link after the number, not inside what follows it', () => {
@@ -1117,6 +1159,8 @@ describe('layoutCircuit, the numbers of the wires', () => {
     expect(row()).toBe('XP1 ── CBL1 BK 1.5 mm² ── XP2')
     doc.wires.find((w) => w.id === doc.cables[0].coreWireIds[1])!.color.base = 'BK'
     expect(row()).toBe('XP1 ── CBL1 1 BK 1.5 mm² ── XP2')
+    doc.labels = [{ id: 'l1', target: { type: 'wire', wireId: wire.id }, kind: 'wireMarker', text: 'W3', pos: { x: 0, y: 0 } }]
+    expect(row()).toBe('XP1 ── CBL1 1 W3 ── XP2')
   })
 })
 

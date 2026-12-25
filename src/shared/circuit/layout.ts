@@ -11,7 +11,7 @@ import { flat, SMALL, textLine, thickness, widthMm, WIRE_SIZE, type Block, type 
 import { pointTexts } from './unitTexts'
 import { resolveUnits, type CircuitCatalog, type CircuitUnits, type ResolvedUnit } from './units'
 import { endOf, railRefs, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
-import { wireNames, wireTitle } from './wireNames'
+import { wireNames, wireTitle, type WireNames } from './wireNames'
 import { classifyWires, effectivePlacements, type WireClass } from './wires'
 
 /**
@@ -61,6 +61,8 @@ export interface CircuitResult {
   sheets: SheetLayout[]
   units: CircuitUnits
   classes: Map<Id, WireClass>
+  /** What the sheets call the wires. */
+  wire: WireNames
   /**
    * Wires with an end that is on no sheet, and those `crowded` gives a reason for. `name` is as in
    * `WireNames`, `reason` goes after a colon.
@@ -168,6 +170,7 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
     sheets: sheets.map((s, i) => layoutSheet(all, i + 1, s.title ?? '', links[i], drawn[i])),
     units,
     classes,
+    wire: all.wire,
     notDrawn: doc.wires.flatMap((wire) => {
       const reason = whyNot(wire)
       const [from, to] = wire.ends.map((ep) => all.name(ep))

@@ -121,7 +121,7 @@ export class LabelWriter {
     const { wire } = stub
     const of = `wire:${wire.id}`
     const label = this.all.wire.label(wire)
-    const core = this.all.wire.core(wire)
+    const core = this.all.wire.across(wire)
     this.scene.release(arrow)
     const title = this.all.title(wire)
     const refs = [wireRef(wire)]
@@ -168,7 +168,7 @@ export class LabelWriter {
     const room = (runs: Run[]): number => (runs.length ? runs[0].own[1] - runs[0].own[0] : 0)
     for (const { wire, runs } of [...list].sort((a, b) => room(a.runs) - room(b.runs))) {
       const label = this.all.wire.label(wire)
-      const core = this.all.wire.core(wire)
+      const core = this.all.wire.across(wire)
       if (core === null || !this.pair(wire, label, core, runs)) {
         const side = this.write(wire, label, runs)
         if (core !== null) this.write(wire, unnumbered(core), runs, side)
