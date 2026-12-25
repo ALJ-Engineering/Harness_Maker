@@ -3,7 +3,7 @@ import type { Connector, HarnessDocument, Id } from '../model/schema'
 import { reconcileDocument } from '../model/reconcile'
 import { parseDocument, serializeDocument } from '../model/serialize'
 import { LibraryCatalog } from '../parts/catalog'
-import { parseLibraryPart, serializeLibraryPart, circuitErrors, type LibraryPart } from '../parts/librarySchema'
+import { cavitiesNotInUnit, parseLibraryPart, serializeLibraryPart, circuitErrors, type LibraryPart } from '../parts/librarySchema'
 import { circuitFixture } from './fixture'
 import { resolveUnits, type CircuitUnits } from './units'
 
@@ -171,6 +171,9 @@ describe('resolveUnits', () => {
     expect(keys(shortUnits, k1)).toEqual(['coil', 'main', 'rest'])
     expect(shortUnits.get(k1, 'rest')?.pins.map((p) => p.label)).toEqual(['13', '14'])
     expect(shortUnits.get(k1, 'rest')?.role).toBe('safety')
+    // What `library put` says of a record is what the sheets do with it.
+    expect(cavitiesNotInUnit(short.catalog.part('EX-CONTACTOR')!)).toEqual(['13', '14'])
+    for (const part of circuitFixture().parts) expect(cavitiesNotInUnit(part), part.partNumber).toEqual([])
 
     // A record naming a cavity the document does not have: the pin is there, with no endpoint.
     const extra = withUnits('EX-LAMP', (c) => {

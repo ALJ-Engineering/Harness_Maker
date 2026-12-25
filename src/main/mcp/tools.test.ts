@@ -80,6 +80,19 @@ describe('library tools (main)', () => {
     expect(await runLibraryTool('library_show', { partNumber: 'PIN-3' }, dir)).toMatchObject({ ok: false })
   })
 
+  it('library_put says which terminals the circuit block leaves out', async () => {
+    const device = full(newLibraryPart('connector', 'HSG-9'))
+    device.connector = {
+      cavities: ['1', 'E1', '2', 'E2'].map((position) => ({ position })),
+      circuit: { units: [{ key: 'c', symbol: 'nc', pins: { '1': '1', '2': '2' } }] }
+    }
+    expect(await runLibraryTool('library_put', { record: device, datasheet: join(tmp, 'stub-datasheet.pdf') }, dir)).toEqual({
+      ok: true,
+      result: { partNumber: 'HSG-9', created: true, notInUnit: ['E1', 'E2'] }
+    })
+    expect(TOOLS.find((t) => t.name === 'library_put')!.description).toContain('notInUnit')
+  })
+
   it('library_put takes a picture: a PNG lands in images/, a non-image is refused', async () => {
     const pin = full(newLibraryPart('pin', 'PIN-2'))
     const pdf = join(tmp, 'stub-datasheet.pdf')

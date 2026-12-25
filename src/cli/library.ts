@@ -6,7 +6,7 @@ import { readFile, writeFile, mkdtemp, realpath, rm } from 'fs/promises'
 import { existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve, sep } from 'path'
-import { circuitErrors, parseLibraryPart, type LibraryPart } from '@shared/parts/librarySchema'
+import { cavitiesNotInUnit, circuitErrors, parseLibraryPart, type LibraryPart } from '@shared/parts/librarySchema'
 import { sanitisePartNumber } from '@shared/parts/images'
 import { LIBRARY_SUBDIRS } from '../main/settings'
 import {
@@ -87,6 +87,8 @@ export interface PutResult {
   created?: boolean
   /** One problem per entry; empty when ok. */
   problems: string[]
+  /** The terminals that the record's circuit block leaves out, if any: the schematic draws them in a box. */
+  notInUnit?: string[]
 }
 
 /** The exact bytes of a file, or null when it does not exist. Other read errors throw. */
@@ -267,7 +269,8 @@ export async function libraryPutText(dir: string, text: string, source: string, 
       return rollback([`${pn}: ${(e as Error).message}`])
     }
     if (reasons.length > 0) return rollback(reasons)
-    return { ok: true, partNumber: pn, created: !prevRecord, problems: [] }
+    const notInUnit = cavitiesNotInUnit(part)
+    return { ok: true, partNumber: pn, created: !prevRecord, problems: [], ...(notInUnit.length && { notInUnit }) }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

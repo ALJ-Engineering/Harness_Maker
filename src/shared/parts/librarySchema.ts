@@ -278,6 +278,16 @@ export function circuitErrors(raw: unknown, positions: readonly string[]): strin
   return readCircuit(raw, positions).errors
 }
 
+/** The cavities that no unit of the `circuit` block names. Without units the device is one box, and none is left out. */
+export function cavitiesNotInUnit({ connector }: LibraryPart): string[] {
+  const units = connector?.circuit?.units ?? []
+  if (!connector || units.length === 0) return []
+  const named = new Set(
+    units.flatMap((u) => (u.symbol === 'box' ? BOX_SIDES.flatMap((side) => u[side] ?? []) : Object.values(u.pins)))
+  )
+  return connector.cavities.map((c) => c.position).filter((position) => !named.has(position))
+}
+
 /**
  * Parse one library file. Never throws. `expectedStem` (the file's stem) is
  * checked against `sanitisePartNumber(partNumber)` because the stem is how the

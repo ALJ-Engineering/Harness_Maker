@@ -179,7 +179,8 @@ designator, and a cable shield is `CBL1.shield:a`. `harness show` lists the unit
 A device's units come from the `circuit` block of its library record; without one it is a box,
 `K1.device`. A unit's symbol is `box`, `coil`, `no`, `nc`, `changeover`, `contact3`, `pushbutton`,
 `pushbutton-nc`, `estop`, `breaker1`, `breaker3`, `lamp`, `fuse`, `resistor`, `diode`, `battery`,
-`motor1`, `motor3`, `sensor3`, `plc-input` or `pe`.
+`motor1`, `motor3`, `sensor3`, `plc-input` or `pe`. Terminals that no unit names are drawn in a box,
+`K1.rest`; `library put` lists them.
 
 ```json
 [

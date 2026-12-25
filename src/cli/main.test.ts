@@ -310,6 +310,21 @@ describe('harness commands', () => {
     expect(out.join('')).toContain('picture: yes')
   })
 
+  it('library put says which terminals the circuit block leaves out', async () => {
+    const lib = await buildLibrary()
+    const device = full(newLibraryPart('connector', 'HSG-2'))
+    device.connector = {
+      cavities: ['1', 'E1', '2', 'E2'].map((position) => ({ position })),
+      circuit: { units: [{ key: 'c', symbol: 'nc', pins: { '1': '1', '2': '2' } }] }
+    }
+    out = []
+    expect(await run('library', 'put', rec('device', device), '--library', lib)).toBe(0)
+    expect(out).toEqual(['replaced HSG-2\nnot in a unit, drawn as a box: E1, E2'])
+    out = []
+    expect(await run('library', 'put', rec('device', device), '--library', lib, '--json')).toBe(0)
+    expect(json()).toEqual({ ok: true, partNumber: 'HSG-2', created: false, problems: [], notInUnit: ['E1', 'E2'] })
+  })
+
   it('check on a missing file exits 1 with "cannot open"; new refuses an existing file', async () => {
     expect(await run('check', join(tmp, 'missing.json'))).toBe(1)
     expect(err.join('')).toContain('cannot open')

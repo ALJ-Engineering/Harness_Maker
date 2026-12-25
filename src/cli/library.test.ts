@@ -299,6 +299,14 @@ describe('libraryPut with a circuit block', () => {
     expect((await readPart(lib, 'HSG-1'))?.connector?.circuit).toEqual(example)
   })
 
+  it('accepts a block that leaves terminals out, and says which', async () => {
+    const r = await libraryPut(lib, relay({ units: [coil] }), { datasheet: pdf() })
+    expect(r).toEqual({ ok: true, partNumber: 'HSG-1', created: true, problems: [], notInUnit: ['11', '12', '14'] })
+    // Nothing to say when all of them are in units, or when the device is one box anyway.
+    for (const circuit of [{ units: [coil, c1] }, { role: 'other', units: [] }, undefined])
+      expect(await libraryPut(lib, relay(circuit))).toEqual({ ok: true, partNumber: 'HSG-1', created: false, problems: [] })
+  })
+
   it.each<[string, unknown, string]>([
     ['a bad key', { units: [{ ...coil, key: 'a b' }] }, 'circuit unit #1: needs a key of letters, digits, _ or -'],
     ['a reserved key', { units: [{ ...coil, key: 'rest' }] }, "circuit unit 'rest': the key is reserved"],

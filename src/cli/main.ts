@@ -313,7 +313,8 @@ const libraryCmd: Command = async (args, io) => {
       picture: p.flags.get('picture') as string | undefined
     })
     if (!r.ok) return refuse(json, io, r.problems)
-    io.out(json ? JSON.stringify(r) : `${r.created ? 'added' : 'replaced'} ${r.partNumber}`)
+    const box = r.notInUnit ? `\nnot in a unit, drawn as a box: ${r.notInUnit.join(', ')}` : ''
+    io.out(json ? JSON.stringify(r) : `${r.created ? 'added' : 'replaced'} ${r.partNumber}${box}`)
     return 0
   }
   if (sub === 'show') {
