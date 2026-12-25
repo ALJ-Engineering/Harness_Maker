@@ -4,7 +4,7 @@ import { unitName } from './edit'
 import { CELLS_X, COL_W, COLS, TABLE_BAND } from './grid'
 import type { ContactRow, SheetLayout } from './layout'
 import { CONTACT_SYMBOLS } from './symbols/pins'
-import { flat, LEADING, SMALL, textLine, textLines, wrap, type PlacedText } from './texts'
+import { flat, LEADING, oneLine, SMALL, textLine, textLines, widthMm, wrap, type PlacedText } from './texts'
 import type { ResolvedUnit } from './units'
 import { refOf, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
 
@@ -14,6 +14,18 @@ function contactTerminals(u: ResolvedUnit): string {
   if (u.symbol === 'contact3') return `${t('in1')}–${t('out1')}, ${t('in2')}–${t('out2')}, ${t('in3')}–${t('out3')}`
   if (u.symbol === 'changeover') return `${t('com')}–${t('nc')}/${t('no')}`
   return `${t('1')}–${t('2')}`
+}
+
+/** The parts of a row in as few lines as they need. One is only broken if it is longer than a line. */
+function inPieces(parts: (string | null)[], width: number): string[] {
+  const lines: string[] = []
+  for (const part of parts) {
+    if (!part) continue
+    const longer = `${lines.at(-1)} ${part}`
+    if (lines.length && widthMm(longer, SMALL) <= width) lines[lines.length - 1] = longer
+    else lines.push(...wrap(part, SMALL, width))
+  }
+  return lines
 }
 
 /** Under the rails: a table of contacts for each coil, then the wires inside the rails. */
@@ -88,8 +100,9 @@ export function tableBand(
 
   for (const { wire, rail } of links) {
     const [a, b] = wire.ends.map((ep) => all.name(ep))
-    const label = all.label(wire)
-    const lines = wrap(`${a} ── ${label} ── ${b}`, SMALL, width)
+    const { number, text } = all.wire.inFull(wire)
+    const label = oneLine({ number, text })
+    const lines = inPieces([`${a} ──`, number, text, `── ${b}`], width)
     const rect = take(0, lines.length * lineH)
     if (rect) texts.push(...textLines(flat(rect), lines, SMALL, `link:${wire.id}`))
     else notes.push({ text: `No room for the link ${a} – ${b} of rail ${rail.name} (${label}).`, refs: [wireRef(wire)] })

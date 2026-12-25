@@ -185,8 +185,8 @@ describe('buildDrawingSet for a PLC schematic', () => {
     doc.circuit!.placements = doc.circuit!.placements.filter((p) => p.unit !== 'coil')
     const set = build(doc, catalog)
     expect(set.notDrawn).toEqual([
-      'A1:Q1 – K1:A1 (K1.coil has no place on a sheet)',
-      'K1:A2 – XM1 (K1.coil has no place on a sheet)'
+      'W21 A1:Q1 – K1:A1 (K1.coil has no place on a sheet)',
+      'W22 K1:A2 – XM1 (K1.coil has no place on a sheet)'
     ])
     expect(set.drawingPages).toBe(5)
     expect(set.parts[0].pages.map((p) => p.section)).toEqual([...Array<string>(4).fill('PLC schematic'), 'Not drawn'])

@@ -182,6 +182,9 @@ A device's units come from the `circuit` block of its library record; without on
 `motor1`, `motor3`, `sensor3`, `plc-input` or `pe`. Terminals that no unit names are drawn in a box,
 `K1.rest`; `library put` lists them.
 
+On the sheets a wire has the number it has in the cut list and the wiring table, `W12 BU 18 AWG`. A
+cable core has no number there: it has the name of its cable and its core, `CBL1 BK`.
+
 ```json
 [
   { "op": "drawing-type", "type": "circuit" },

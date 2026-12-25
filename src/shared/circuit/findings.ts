@@ -8,6 +8,7 @@ import { unitName } from './edit'
 import { circuitEmptyReason, type CircuitResult } from './layout'
 import { CONTACT_SYMBOLS, OPERATED_SYMBOLS } from './symbols/pins'
 import { railRefs, unitRef } from './whole'
+import { wireTitle } from './wireNames'
 import { unplacedUnits } from './wires'
 
 /**
@@ -34,8 +35,8 @@ export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Fi
   if (empty !== null) return doc.wires.length ? [finding('wire-not-drawn', 'error', empty, [])] : []
   return [
     ...railNets(doc),
-    ...result.notDrawn.map(({ wireId, from, to, reason }) =>
-      finding('wire-not-drawn', 'error', `Wire ${from} – ${to} is not drawn: ${reason}`, [{ kind: 'wire', id: wireId }])
+    ...result.notDrawn.map((n) =>
+      finding('wire-not-drawn', 'error', `Wire ${wireTitle(n)} is not drawn: ${n.reason}`, [{ kind: 'wire', id: n.wireId }])
     ),
     ...unitsNotPlaced(doc, result),
     ...unknownUnits(doc, result),

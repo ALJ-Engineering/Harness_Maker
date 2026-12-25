@@ -63,8 +63,8 @@ describe('ExportDialog for a PLC schematic', () => {
     const html = dialog(doc, catalog)
     expect(html).toContain('Not drawn: 2 wires')
     expect(items(html)).toEqual([
-      'A1:Q1 – K1:A1 (K1.coil has no place on a sheet)',
-      'K1:A2 – XM1 (K1.coil has no place on a sheet)',
+      'W21 A1:Q1 – K1:A1 (K1.coil has no place on a sheet)',
+      'W22 K1:A2 – XM1 (K1.coil has no place on a sheet)',
       'K1.coil has wires, but no place on a sheet'
     ])
     expect(html).toContain('5 A3 schematic sheets')
@@ -81,7 +81,7 @@ describe('ExportDialog for a PLC schematic', () => {
   it('goes back for a wire that is not drawn or a warning, but not for a missing symbol', () => {
     const { doc, catalog } = generatedFixture()
     const having = (other: Partial<ExportSummary>): string => dialog(doc, catalog, false, other)
-    expect(buttons(having({ notDrawn: ['A1:Q1 – K1:A1 (why)'] }))).toEqual(['Go back', 'Export anyway…'])
+    expect(buttons(having({ notDrawn: ['W21 A1:Q1 – K1:A1 (why)'] }))).toEqual(['Go back', 'Export anyway…'])
     expect(buttons(having({ warnings: ['K1.coil has wires'] }))).toEqual(['Go back', 'Export anyway…'])
     const quiet = having({ missingSymbols: ['EX-LAMP'] })
     expect(quiet).toContain('>1 part without a symbol<')

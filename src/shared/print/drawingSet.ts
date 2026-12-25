@@ -26,6 +26,7 @@ import { circuitFindings } from '../circuit/findings'
 import { circuitEmptyReason, layoutCircuit, type CircuitResult } from '../circuit/layout'
 import { buildCircuitPages, circuitPageCount } from '../circuit/pages'
 import type { CircuitCatalog } from '../circuit/units'
+import { wireTitle } from '../circuit/wireNames'
 import { isCircuit } from '../model/circuitLayout'
 import { computeFormboard } from '../model/formboard'
 import { planBoard, type BoardPlan, type PartImages } from './board'
@@ -129,7 +130,7 @@ export interface DrawingSetOutput {
   overlaps: BoardOverlap[]
   /** `BoardPlan.bodiesWithoutPicture` — drawn bodies with no part photo. */
   bodiesWithoutPicture: Id[]
-  /** The wires a PLC schematic does not draw: `A1:Q1 – K1:A1 (K1.coil has no place on a sheet)`. */
+  /** The wires a PLC schematic does not draw: `W12 A1:Q1 – K1:A1 (K1.coil has no place on a sheet)`. */
   notDrawn: string[]
   /** The part numbers a PLC schematic has no library record for, each once. */
   missingSymbols: string[]
@@ -180,7 +181,7 @@ function circuitDrawing(doc: HarnessDocument, branding: PrintBranding, circuit: 
         .map((f) => f.message),
       overlaps: [],
       bodiesWithoutPicture: [],
-      notDrawn: circuit.notDrawn.map(({ from, to, reason }) => `${from} – ${to} (${reason})`),
+      notDrawn: circuit.notDrawn.map((n) => `${wireTitle(n)} (${n.reason})`),
       missingSymbols: circuit.missingSymbols,
       empty,
       circuit

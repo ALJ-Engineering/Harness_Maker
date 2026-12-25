@@ -3,6 +3,7 @@ import type { Endpoint, HarnessDocument, Id, Rail, Vec2, Wire } from '../model/s
 import { bodyOf } from '../print/names'
 import { CELLS_X, CELLS_Y, COL_W, ROW_H } from './grid'
 import type { CircuitUnits, ResolvedUnit, UnitPin } from './units'
+import type { WireNames } from './wireNames'
 import type { WireClass } from './wires'
 
 /** What the sheets share: where every unit is, and what wires and terminals are called. */
@@ -24,11 +25,8 @@ export interface Whole {
   /** By sheet index: the rails its wires land on, those with a line first. */
   rails: { drawn: { rail: Rail; y: number }[]; left: Rail[] }[]
   name(ep: Endpoint): string
-  title(wire: Wire): string // both ends, for a message
-  label(wire: Wire): string
-  /** As wide as most labels of that gauge, so that a colour alone moves nothing else. */
-  usual(wire: Wire): string
-  core(wire: Wire): string | null // the cable and the core
+  wire: WireNames
+  title(wire: Wire): string // its name and both ends, for a message
 }
 
 /** Something about a sheet that a person should know, as a sentence that names it. */

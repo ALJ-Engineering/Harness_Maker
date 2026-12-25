@@ -36,6 +36,20 @@ export function widthMm(text: string, size: number): number {
 export const wrap = (text: string, size: number, maxMm: number): string[] =>
   widthMm(text, size) <= maxMm ? [text] : wrapAll(text, size, maxMm * 0.88)
 
+/** A wire's label. The number stands first. */
+export interface Label {
+  number: string | null
+  text: string // may be empty if there is a number
+}
+
+export const oneLine = ({ number, text }: Label): string => [number, text].filter(Boolean).join(' ')
+/** The label in lines no wider than this. The first break is after the number, which is always in one piece. */
+export function wrapLabel(label: Label, size: number, maxMm: number): string[] {
+  const { number, text } = label
+  if (number === null) return wrap(text, size, maxMm)
+  return !text || widthMm(oneLine(label), size) <= maxMm ? [oneLine(label)] : [number, ...wrap(text, size, maxMm)]
+}
+
 export const thickness = (lines: number, size: number): number => (ASCENT + DESCENT + (lines - 1) * LEADING) * size
 
 /** Lines of text as one block: `rect` is what they cover, `anchor` how they line up in it. */

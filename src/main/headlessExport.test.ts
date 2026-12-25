@@ -64,8 +64,8 @@ describe('the headless export of a PLC schematic', () => {
     doc.circuit!.placements = doc.circuit!.placements.filter((p) => p.unit !== 'coil')
     const { warnings } = await run(doc)
 
-    expect(warnings).toContain('Wire A1:Q1 – K1:A1 is not drawn: K1.coil has no place on a sheet')
-    expect(warnings).toContain('Wire K1:A2 – XM1 is not drawn: K1.coil has no place on a sheet')
+    expect(warnings).toContain('Wire W21 A1:Q1 – K1:A1 is not drawn: K1.coil has no place on a sheet')
+    expect(warnings).toContain('Wire W22 K1:A2 – XM1 is not drawn: K1.coil has no place on a sheet')
     expect(warnings).toContain('K1.coil has wires, but no place on a sheet')
     expect(warnings.at(-1)).toBe('No symbol for: EX-MOTOR, EX-LAMP')
     expect(warnings.filter((w) => w.startsWith('No symbol for'))).toHaveLength(1)

@@ -9,6 +9,7 @@ import type { CircuitResult, DrawnWire, SheetLayout } from './layout'
 import { from, unitStep } from './scene'
 import { DOT_R, symbolSvg } from './symbols/art'
 import { flat, textLines, thickness, widthMm, wrap, type PlacedText } from './texts'
+import { wireTitle } from './wireNames'
 
 /**
  * The printed pages of the PLC schematic: `layoutCircuit`'s sheets as SVG, each in
@@ -139,8 +140,8 @@ const LIST = { x: 15, y: 24, size: 2.5, lineH: 4, columns: 4, rows: 60, columnW:
 /** The lines of the list, page by page and column by column. A name too long for its column takes several. */
 function notDrawnPages({ notDrawn }: CircuitResult): { text: string; indent: number }[][][] {
   const columns: { text: string; indent: number }[][] = []
-  for (const { from: a, to: b } of notDrawn) {
-    const lines = wrap(`${a} – ${b}`, LIST.size, LIST.columnW - 2 * LIST.pad - LIST.indent)
+  for (const wire of notDrawn) {
+    const lines = wrap(wireTitle(wire), LIST.size, LIST.columnW - 2 * LIST.pad - LIST.indent)
     // A wire is not split between columns unless it is longer than one.
     let full = !columns.length || columns.at(-1)!.length + Math.min(lines.length, LIST.rows) > LIST.rows
     lines.forEach((text, i) => {

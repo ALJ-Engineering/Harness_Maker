@@ -247,7 +247,7 @@ function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires
           }))
         })
     ].sort((a, b) => order.get(a.wire.id)! - order.get(b.wire.id)!)
-    ;({ arrows, dropped } = placeArrows(all, stubs, lines, symbols, symbolTexts, rails))
+    ;({ arrows, dropped } = placeArrows(all.wire, stubs, lines, symbols, symbolTexts, rails))
     const result = routeSheet([...symbols.map((s) => s.area), ...arrows.flatMap(arrowBlocked)], lines)
     routes = result.routes
     if (!result.failed.length) break

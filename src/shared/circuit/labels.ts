@@ -4,7 +4,7 @@ import type { PlacedArrow } from './arrows'
 import { GRID } from './grid'
 import type { DrawnWire } from './layout'
 import { from, samePoint, Scene, segmentsOf, span, unitStep } from './scene'
-import { textLine, textLines, thickness, widthMm, WIRE_SIZE, wrap, type PlacedText } from './texts'
+import { oneLine, textLine, textLines, thickness, widthMm, WIRE_SIZE, wrapLabel, type Label, type PlacedText } from './texts'
 import { wireRef, type Note, type Whole } from './whole'
 
 /** The labels of wires and arrows. */
@@ -13,6 +13,8 @@ import { wireRef, type Note, type Whole } from './whole'
 const GAP = 0.3
 /** From a label to a symbol, where its wire has the room. In the first channel beside a symbol it has not. */
 const CLEAR = 0.4
+
+const unnumbered = (text: string): Label => ({ number: null, text })
 
 /** A straight piece of a wire with nothing but this wire on it, inside the longer piece it belongs to. */
 interface Run {
@@ -78,24 +80,31 @@ function* middles(lo: number, hi: number): Generator<number> {
 }
 
 /**
- * Where a wire's text could go, best first: in one line beside its longest run
- * and well clear of symbols, then close to one or beside a run it shares part of,
- * then wrapped, then longer than the run.
+ * Where a wire's label could go, best first: beside its longest run and well clear
+ * of symbols, in one line or with the number on a line of its own, then close to
+ * one or beside a run it shares part of, then wrapped, then longer than the run.
  */
-function* labelSpots(runs: Run[], text: string): Generator<LabelSpot> {
+function* labelSpots(runs: Run[], label: Label): Generator<LabelSpot> {
   const beside = function* (run: Run, lines: string[], lo: number, hi: number, clear?: number): Generator<LabelSpot> {
     for (const at of middles(lo, hi)) for (const side of [0, 1] as const) yield { run, at, side, lines, clear }
   }
-  const long = widthMm(text, WIRE_SIZE)
-  for (const run of runs) yield* beside(run, [text], run.own[0] + long / 2, run.own[1] - long / 2, CLEAR)
-  for (const max of [Infinity, 34, 24, 16, 12, 8]) {
-    if (max !== Infinity && long <= max) continue
-    const lines = wrap(text, WIRE_SIZE, max)
-    const w = Math.max(...lines.map((l) => widthMm(l, WIRE_SIZE)))
+  // As wide as the text alone is a label with the number above it.
+  const [long, text] = [oneLine(label), label.text].map((t) => widthMm(t, WIRE_SIZE))
+  const widths = [text, 34, 24, 16, 12, 8].filter((max) => max < long && max <= text)
+  const wrapped = (max: number): { lines: string[]; w: number } => {
+    const lines = wrapLabel(label, WIRE_SIZE, max)
+    return { lines, w: Math.max(...lines.map((l) => widthMm(l, WIRE_SIZE))) }
+  }
+  for (const max of [Infinity, ...widths.filter((w) => w === text)]) {
+    const { lines, w } = wrapped(max)
+    for (const run of runs) yield* beside(run, lines, run.own[0] + w / 2, run.own[1] - w / 2, CLEAR)
+  }
+  for (const max of [Infinity, ...widths]) {
+    const { lines, w } = wrapped(max)
     for (const run of runs) yield* beside(run, lines, Math.max(run.own[0], w / 2), Math.min(run.own[1], run.length - w / 2))
   }
-  for (const max of [Infinity, 24])
-    if (max === Infinity || long > max) for (const run of runs) yield* beside(run, wrap(text, WIRE_SIZE, max), ...run.own)
+  for (const max of [Infinity, ...widths.filter((w) => w === text || w === 24)])
+    for (const run of runs) yield* beside(run, wrapped(max).lines, ...run.own)
 }
 
 /** Writes the labels of the wires of one sheet. */
@@ -111,8 +120,8 @@ export class LabelWriter {
     const { stub, points, block } = arrow
     const { wire } = stub
     const of = `wire:${wire.id}`
-    const label = this.all.label(wire)
-    const core = this.all.core(wire)
+    const label = this.all.wire.label(wire)
+    const core = this.all.wire.core(wire)
     this.scene.release(arrow)
     const title = this.all.title(wire)
     const refs = [wireRef(wire)]
@@ -122,8 +131,8 @@ export class LabelWriter {
       this.notes.push({ text, refs: [...refs, wireRef(other)] })
     }
     const { rect, rotated, grows } = block
-    for (const max of [Infinity, rotated ? rect.h : rect.w, 34]) {
-      const lines = [stub.text, ...wrap(label, WIRE_SIZE, max), ...(core === null ? [] : [core])]
+    for (const max of [Infinity, widthMm(label.text, WIRE_SIZE), rotated ? rect.h : rect.w, 34]) {
+      const lines = [stub.text, ...wrapLabel(label, WIRE_SIZE, max), ...(core === null ? [] : [core])]
       const more = grows ? (rotated ? rect.w : rect.h) - thickness(lines.length, WIRE_SIZE) : 0
       const at = { ...block, rect: { ...rect, x: rect.x + (rotated ? more : 0), y: rect.y + (rotated ? 0 : more) } }
       const texts = textLines(at, lines, WIRE_SIZE, of)
@@ -133,7 +142,7 @@ export class LabelWriter {
     }
     this.scene.addTexts([textLine(block, 0, stub.text, WIRE_SIZE, of)])
     if (!arrow.fits) this.notes.push({ text: `No room for the arrow of wire ${title}.`, refs })
-    for (const text of core === null ? [label] : [label, core]) this.write(wire, text, runsOf(points))
+    for (const text of core === null ? [label] : [label, unnumbered(core)]) this.write(wire, text, runsOf(points))
   }
 
   /** Beside the wires. Those with the least room choose first. */
@@ -158,18 +167,19 @@ export class LabelWriter {
     })
     const room = (runs: Run[]): number => (runs.length ? runs[0].own[1] - runs[0].own[0] : 0)
     for (const { wire, runs } of [...list].sort((a, b) => room(a.runs) - room(b.runs))) {
-      const core = this.all.core(wire)
-      if (core === null || !this.pair(wire, this.all.label(wire), core, runs)) {
-        const side = this.write(wire, this.all.label(wire), runs)
-        if (core !== null) this.write(wire, core, runs, side)
+      const label = this.all.wire.label(wire)
+      const core = this.all.wire.core(wire)
+      if (core === null || !this.pair(wire, label, core, runs)) {
+        const side = this.write(wire, label, runs)
+        if (core !== null) this.write(wire, unnumbered(core), runs, side)
       }
     }
   }
 
   /** Two texts across the wire from each other. */
-  private pair(wire: Wire, text: string, core: string, runs: Run[]): boolean {
+  private pair(wire: Wire, label: Label, core: string, runs: Run[]): boolean {
     const of = `wire:${wire.id}`
-    for (const { run, at, side, lines, clear } of labelSpots(runs, text)) {
+    for (const { run, at, side, lines, clear } of labelSpots(runs, label)) {
       if (lines.length > 1) return false
       const first = besideRun(run, at, side, lines, of)
       if (!this.scene.freeAll(first, clear)) continue
@@ -181,12 +191,12 @@ export class LabelWriter {
     return false
   }
 
-  /** Writes a text in the first free place, not on side `besides` if it can. Returns its side. */
-  private write(wire: Wire, text: string, runs: Run[], besides?: 0 | 1): 0 | 1 {
+  /** Writes a label in the first free place, not on side `besides` if it can. Returns its side. */
+  private write(wire: Wire, label: Label, runs: Run[], besides?: 0 | 1): 0 | 1 {
     const of = `wire:${wire.id}`
     let first: LabelSpot | undefined
     for (const other of besides === undefined ? [false] : [true, false])
-      for (const spot of labelSpots(runs, text)) {
+      for (const spot of labelSpots(runs, label)) {
         first ??= spot
         if (other && spot.side === besides) continue
         const lines = besideRun(spot.run, spot.at, spot.side, spot.lines, of)
@@ -194,7 +204,7 @@ export class LabelWriter {
         this.scene.addTexts(lines)
         return spot.side
       }
-    this.notes.push({ text: `No room for the label ${text} of wire ${this.all.title(wire)}.`, refs: [wireRef(wire)] })
+    this.notes.push({ text: `No room for the label ${oneLine(label)} of wire ${this.all.title(wire)}.`, refs: [wireRef(wire)] })
     if (first) this.scene.addTexts(besideRun(first.run, first.at, first.side, first.lines, of))
     return first?.side ?? 0
   }

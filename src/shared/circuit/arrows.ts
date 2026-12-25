@@ -18,7 +18,7 @@ import {
   type PlacedSymbol
 } from './scene'
 import { thickness, widthMm, WIRE_SIZE, type Block, type PlacedText } from './texts'
-import type { Whole } from './whole'
+import type { WireNames } from './wireNames'
 
 /** The ends of wires that are not one line: arrows that name the other end. */
 
@@ -147,7 +147,7 @@ export interface Dropped {
  * if it has no other way to go it is `dropped`, at both ends.
  */
 export function placeArrows(
-  words: Pick<Whole, 'usual' | 'core'>,
+  words: Pick<WireNames, 'usual' | 'core'>,
   stubs: Stub[],
   lines: RouteRequest[],
   symbols: PlacedSymbol[],

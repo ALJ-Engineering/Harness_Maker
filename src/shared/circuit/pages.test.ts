@@ -39,7 +39,7 @@ function build(doc: HarnessDocument, result: CircuitResult, pageCount = circuitP
 /** A result with `n` wires not drawn, named by `end`. */
 const undrawn = (n: number, end: (i: number) => string): CircuitResult => ({
   ...layoutCircuit(emptyDocument()),
-  notDrawn: Array.from({ length: n }, (_, i) => ({ wireId: `w${i}`, from: `${end(i)}:1`, to: `${end(i)}:2`, reason: '' }))
+  notDrawn: Array.from({ length: n }, (_, i) => ({ wireId: `w${i}`, name: `W${i + 1}`, from: `${end(i)}:1`, to: `${end(i)}:2`, reason: '' }))
 })
 
 /** A unit of each symbol, with the given name and pin labels. A box has terminals on all four sides. */
@@ -342,8 +342,8 @@ describe('buildCircuitPages', () => {
     expect(less).toHaveLength(5)
     const lines = read(less[4]).texts.map((t) => t.text)
     expect(lines).toContain('Not drawn: 2 wires')
-    expect(lines).toContain('A1:Q1 – K1:A1')
-    expect(lines).toContain('K1:A2 – XM1')
+    expect(lines).toContain('W21 A1:Q1 – K1:A1')
+    expect(lines).toContain('W22 K1:A2 – XM1')
     // The strip is on it too.
     expect(lines).toContain('Not drawn')
     expect(lines).toContain('sheet 5 of 5')
@@ -527,7 +527,7 @@ describe('buildCircuitPages', () => {
     odd.connectors.find((c) => c.designator === 'K1')!.designator = '<&>'
     const oddPages = build(odd, layoutCircuit(odd, catalog))
     expect(oddPages[0]).toContain('>-&lt;&amp;&gt;<')
-    expect(oddPages[4]).toContain('>A1:Q1 – &lt;&amp;&gt;:A1<')
+    expect(oddPages[4]).toContain('>W21 A1:Q1 – &lt;&amp;&gt;:A1<')
     for (const svg of oddPages) expect(svg).not.toContain('<&>')
   })
 
@@ -551,7 +551,7 @@ describe('the Not drawn list', () => {
     expect(rows(first)).toHaveLength(240)
     expect(new Set(rows(first).map((t) => t.box.x)).size).toBe(4)
     expect(new Set(rows(first).map((t) => t.box.y)).size).toBe(60)
-    expect(rows(second).map((t) => t.text)).toEqual(['K240:1 – K240:2'])
+    expect(rows(second).map((t) => t.text)).toEqual(['W241 K240:1 – K240:2'])
     for (const p of [first, second]) expect(p.texts.filter((t) => t.text.startsWith('Not drawn: 241 wires'))).toHaveLength(1)
   })
 
@@ -567,7 +567,10 @@ describe('the Not drawn list', () => {
     const prints = list(result)
     expect(prints).toHaveLength(circuitPageCount(result))
     const all = joined(prints.flatMap((p) => p.texts.filter((t) => t.size === 2.5 && t.box.y < STRIP.y)))
-    for (const { from, to } of result.notDrawn) expect(all).toContain(`${from}–${to}`.replace(/\s/g, ''))
+    for (const { name, from, to } of result.notDrawn) expect(all).toContain(`${name}${from}–${to}`.replace(/\s/g, ''))
+    // The number is in one piece, before everything else.
+    const starts = prints.flatMap((p) => p.texts.filter((t) => t.size === 2.5 && /^W\d+( |$)/.test(t.text)))
+    expect(starts).toHaveLength(count)
     for (const p of prints) {
       expect(p.texts.filter((t) => struck(p, t.ink)).map((t) => t.text)).toEqual([])
       p.texts.forEach((t, i) => expect(p.texts.slice(i + 1).filter((o) => overlap(t.box, o.box))).toEqual([]))

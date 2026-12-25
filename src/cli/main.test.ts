@@ -438,7 +438,7 @@ describe('harness commands', () => {
     out = []
     await run('check', f)
     expect(out.join('\n')).toContain(
-      '[circuit-wire-not-drawn] Wire XL1 – Q1:1 is not drawn: on sheet 1, Q1:1 is in the same place as A1:24V'
+      '[circuit-wire-not-drawn] Wire W1 XL1 – Q1:1 is not drawn: on sheet 1, Q1:1 is in the same place as A1:24V'
     )
   })
 

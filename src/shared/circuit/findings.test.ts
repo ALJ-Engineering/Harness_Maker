@@ -83,8 +83,8 @@ describe('circuitFindings, one fault each', () => {
     const d = generated()
     run(d.doc, planUnplace(d.doc, { ownerId: 'conn-K1', unit: 'coil' }))
     expect(lines(d)).toEqual([
-      'error wire-not-drawn: Wire A1:Q1 – K1:A1 is not drawn: K1.coil has no place on a sheet',
-      'error wire-not-drawn: Wire K1:A2 – XM1 is not drawn: K1.coil has no place on a sheet',
+      'error wire-not-drawn: Wire W21 A1:Q1 – K1:A1 is not drawn: K1.coil has no place on a sheet',
+      'error wire-not-drawn: Wire W22 K1:A2 – XM1 is not drawn: K1.coil has no place on a sheet',
       'warning unit-not-placed: K1.coil has wires, but no place on a sheet'
     ])
     expect(refs(d)).toEqual(['wire w26', 'wire w27', 'connector conn-K1'])
@@ -97,9 +97,9 @@ describe('circuitFindings, one fault each', () => {
     const [a, b, c] = ['cav-K1-A1', 'cav-K1-A2', 'gone'].map((cavityId) => ({ type: 'cavity' as const, cavityId }))
     d.doc.wires.push({ ...d.doc.wires[0], id: 'x1', ends: [a, b] }, { ...d.doc.wires[0], id: 'x2', ends: [a, c] })
     const said = lines(d)
-    expect(said).toContain('error wire-not-drawn: Wire A1:Q1 – K1:A1 is not drawn: A1.q1 and K1.coil have no place on a sheet')
-    expect(said).toContain('error wire-not-drawn: Wire K1:A1 – K1:A2 is not drawn: K1.coil has no place on a sheet')
-    expect(said).toContain('error wire-not-drawn: Wire K1:A1 – ? is not drawn: one of its ends is not in the harness')
+    expect(said).toContain('error wire-not-drawn: Wire W21 A1:Q1 – K1:A1 is not drawn: A1.q1 and K1.coil have no place on a sheet')
+    expect(said).toContain('error wire-not-drawn: Wire W29 K1:A1 – K1:A2 is not drawn: K1.coil has no place on a sheet')
+    expect(said).toContain('error wire-not-drawn: Wire W30 K1:A1 – ? is not drawn: one of its ends is not in the harness')
   })
 
   it('circuit-unit-not-placed: not for a unit without wires', () => {
@@ -108,7 +108,7 @@ describe('circuitFindings, one fault each', () => {
     expect(d.doc.circuit!.placements.some((p) => p.unit === 'i3')).toBe(false)
     d.doc.wires.push({ ...d.doc.wires[0], id: 'x1', ends: [{ type: 'splice', spliceId: 'splice-XP1' }, { type: 'cavity', cavityId: 'cav-A1-I3' }] })
     expect(lines(d)).toEqual([
-      'error wire-not-drawn: Wire XP1 – A1:I3 is not drawn: A1.i3 has no place on a sheet',
+      'error wire-not-drawn: Wire W29 XP1 – A1:I3 is not drawn: A1.i3 has no place on a sheet',
       'warning unit-not-placed: A1.i3 has wires, but no place on a sheet'
     ])
   })
@@ -126,7 +126,7 @@ describe('circuitFindings, one fault each', () => {
     })
     d.doc.wires.push({ ...d.doc.wires[0], id: 'x1', ends: [{ type: 'splice', spliceId: 'splice-XP1' }, { type: 'cavity', cavityId: 'cav-X9-1' }] })
     expect(lines(d)).toEqual([
-      'error wire-not-drawn: Wire XP1 – X9:1 is not drawn: X9.device has no place on a sheet',
+      'error wire-not-drawn: Wire W29 XP1 – X9:1 is not drawn: X9.device has no place on a sheet',
       'warning unit-not-placed: X9.device is too big for a sheet: it takes 11 columns and 1 row, and a sheet has 10 and 5'
     ])
   })
@@ -136,8 +136,8 @@ describe('circuitFindings, one fault each', () => {
     const { units } = circuitOf(d.parts, 'EX-CONTACTOR')
     units.find((u) => u.key === 'aux')!.key = 'help'
     expect(lines(d)).toEqual([
-      'error wire-not-drawn: Wire XP2 – K1:13 is not drawn: K1.help has no place on a sheet',
-      'error wire-not-drawn: Wire K1:14 – H1:1 is not drawn: K1.help has no place on a sheet',
+      'error wire-not-drawn: Wire W16 XP2 – K1:13 is not drawn: K1.help has no place on a sheet',
+      'error wire-not-drawn: Wire W17 K1:14 – H1:1 is not drawn: K1.help has no place on a sheet',
       'warning unit-not-placed: K1.help has wires, but no place on a sheet',
       'warning unknown-unit: K1: EX-CONTACTOR has no unit aux, so nothing is drawn in its place'
     ])
@@ -234,7 +234,7 @@ describe('circuitFindings, a symbol that got wider', () => {
     const said = linesOf(d.doc, result)
     expect(said.filter((l) => l.includes('cell-conflict'))).toEqual([overlap])
     expect(said.filter((l) => l.includes('not-drawn'))).toEqual([
-      'error wire-not-drawn: Wire XL2 – Q1:3 is not drawn: on sheet 1, Q1:3 is in the same place as A1:N3'
+      'error wire-not-drawn: Wire W2 XL2 – Q1:3 is not drawn: on sheet 1, Q1:3 is in the same place as A1:N3'
     ])
     expect(circuitFindings(d.doc, result).find((f) => f.ruleId === 'circuit-cell-conflict')!.refs).toEqual([
       { kind: 'connector', id: 'conn-A1' },
@@ -287,7 +287,8 @@ describe('circuitFindings, one line per problem', () => {
     const said = linesOf(doc, result)
     const of = (rule: string): string[] => said.filter((l) => l.split(': ')[0].endsWith(` ${rule}`))
     expect(of('wire-not-drawn')).toHaveLength(result.notDrawn.length)
-    for (const { from, to } of result.notDrawn) expect(said.filter((l) => l.includes(`Wire ${from} – ${to} is`))).toHaveLength(1)
+    for (const { name, from, to } of result.notDrawn)
+      expect(said.filter((l) => l.includes(`Wire ${name} ${from} – ${to} is`))).toHaveLength(1)
     expect(of('cell-conflict')).toEqual([
       'warning cell-conflict: Sheet 1: A1.device and Q1.device overlap.',
       'warning cell-conflict: Sheet 1: K1.device and M1.device overlap.'
@@ -328,11 +329,13 @@ describe('circuitFindings, one line per problem', () => {
     run(doc, planGenerate(doc, resolveUnits(doc, catalog)))
     const result = layoutCircuit(doc, catalog)
     const said = circuitFindings(doc, result).map((f) => `${f.message} ${f.refs.map((r) => r.id).join(' ')}`)
-    for (const text of ['No room for the arrow of wire X1:1 – X1:2.', 'No room for the label BK 1.5 mm² of wire X1:1 – X1:2.']) {
-      expect(result.sheets[0].crowded.filter((c) => c === text)).toHaveLength(6)
-      // The wires have the same name, and each is a finding of its own.
-      expect(said.filter((s) => s.includes(text))).toEqual(['w1', 'w2', 'w3'].map((id) => `Sheet 1: ${text} ${id}`))
-    }
+    for (const [id, name] of [['w1', 'W1'], ['w2', 'W2'], ['w3', 'W3']])
+      for (const what of ['arrow', `label ${name} BK 1.5 mm²`]) {
+        const text = `No room for the ${what} of wire ${name} X1:1 – X1:2.`
+        // Both arrows say it, and it is one finding.
+        expect(result.sheets[0].crowded.filter((c) => c === text)).toHaveLength(2)
+        expect(said.filter((s) => s.includes(text))).toEqual([`Sheet 1: ${text} ${id}`])
+      }
     expect(said).toEqual([...new Set(said)])
   })
 

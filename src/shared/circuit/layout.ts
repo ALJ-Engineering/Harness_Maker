@@ -11,7 +11,7 @@ import { flat, SMALL, textLine, thickness, widthMm, WIRE_SIZE, type Block, type 
 import { pointTexts } from './unitTexts'
 import { resolveUnits, type CircuitCatalog, type CircuitUnits, type ResolvedUnit } from './units'
 import { endOf, railRefs, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
-import { colourText, coreNames } from './wireNames'
+import { wireNames, wireTitle } from './wireNames'
 import { classifyWires, effectivePlacements, type WireClass } from './wires'
 
 /**
@@ -61,8 +61,11 @@ export interface CircuitResult {
   sheets: SheetLayout[]
   units: CircuitUnits
   classes: Map<Id, WireClass>
-  /** Wires with an end that is on no sheet, and those `crowded` gives a reason for. `reason` goes after a colon. */
-  notDrawn: { wireId: Id; from: string; to: string; reason: string }[]
+  /**
+   * Wires with an end that is on no sheet, and those `crowded` gives a reason for. `name` is as in
+   * `WireNames`, `reason` goes after a colon.
+   */
+  notDrawn: { wireId: Id; name: string; from: string; to: string; reason: string }[]
   missingSymbols: string[] // part numbers without a record
 }
 
@@ -102,14 +105,6 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
   }
 
   const names = new Map<string, string>()
-  const markers = new Map<Id, string[]>()
-  for (const { kind, target, text } of doc.labels)
-    if (kind === 'wireMarker' && target.type === 'wire' && text.trim())
-      markers.set(target.wireId, [...(markers.get(target.wireId) ?? []), text.trim()])
-  const cores = coreNames(doc, catalog)
-  const size = ({ gauge }: Wire): string => `${gauge.value} ${gauge.unit === 'mm2' ? 'mm²' : gauge.unit}`
-  const marker = (wire: Wire): string => [...new Set(markers.get(wire.id))].join(' / ')
-
   const all: Whole = {
     doc,
     units,
@@ -124,10 +119,11 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
       names.set(key, name)
       return name
     },
-    title: (wire) => wire.ends.map((ep) => all.name(ep)).join(' – '),
-    label: (wire) => marker(wire) || `${colourText(wire.color)} ${size(wire)}`,
-    usual: (wire) => marker(wire) || `BN ${size(wire)}`,
-    core: (wire) => cores.get(wire.id) ?? null
+    wire: wireNames(doc, catalog),
+    title(wire) {
+      const [from, to] = wire.ends.map((ep) => all.name(ep))
+      return wireTitle({ name: all.wire.name(wire), from, to })
+    }
   }
 
   // The rails on each sheet: those a wire between a unit and a rail lands on.
@@ -175,7 +171,7 @@ export function layoutCircuit(doc: HarnessDocument, catalog?: CircuitCatalog): C
     notDrawn: doc.wires.flatMap((wire) => {
       const reason = whyNot(wire)
       const [from, to] = wire.ends.map((ep) => all.name(ep))
-      return reason === null ? [] : [{ wireId: wire.id, from, to, reason }]
+      return reason === null ? [] : [{ wireId: wire.id, name: all.wire.name(wire), from, to, reason }]
     }),
     missingSymbols: [...new Set(units.missingRecords.map((m) => m.partNumber))]
   }
