@@ -86,6 +86,12 @@ describe('recordOf', () => {
     expect(saved((rows) => rename({ '14': '13' })(remove('13')(rows))).lost).toEqual([{ key: 'no', terminals: ['13'] }])
   })
 
+  it('stays with a renamed terminal when a new one gets its old name', () => {
+    const { units, lost } = saved((rows) => [...rename({ '13': '13NO' })(rows), { position: '13' }])
+    expect(units![1]).toMatchObject({ key: 'no', pins: { '1': '13NO', '2': '14' } })
+    expect(lost).toEqual([])
+  })
+
   it('says which units go with the kind of the part', () => {
     const { part: next, lost } = recordOf({ ...newLibraryPart('terminal', 'EX-CONTACTOR') }, part)
     expect(next.connector).toBeUndefined()

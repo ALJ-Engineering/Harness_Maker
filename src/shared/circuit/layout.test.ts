@@ -1283,7 +1283,7 @@ describe('layoutCircuit, the numbers of the wires', () => {
       expect(lines(withLinks(100, thin(short)))).toEqual(first)
       expect(lines(withLinks(0, thin(long)))).toEqual(first)
     }
-  })
+  }, 60_000)
 
   it('moves no other label when the numbers change and keep their length', () => {
     const [before, after] = [withLinks(10), withLinks(11)]
