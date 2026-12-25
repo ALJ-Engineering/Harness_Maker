@@ -268,6 +268,25 @@ function hidden(sheet: SheetLayout, doc: HarnessDocument): string[] {
 
 const dotsOf = (sheet: SheetLayout): string[] => sheet.dots.map((d) => `${d.x},${d.y}`).sort()
 
+/** The names of the terminals in each place where several units have one, and the place. */
+function sharedPlaces(sheet: SheetLayout, doc: HarnessDocument): { at: Vec2; names: string[] }[] {
+  const places = new Map<string, { at: Vec2; names: string[] }>()
+  for (const { unit, x, y } of sheet.units)
+    for (const pin of unit.pins) {
+      const at = { x: x + pin.x, y: y + pin.y }
+      const place = places.get(JSON.stringify(at)) ?? { at, names: [] }
+      place.names.push(pin.endpoint ? wireEndName(doc, pin.endpoint) : `${unit.designator}:${pin.label}`)
+      places.set(JSON.stringify(at), place)
+    }
+  return [...places.values()].filter((p) => p.names.length > 1)
+}
+
+/** The wires with an end in such a place. */
+function toSharedPlaces(result: CircuitResult, doc: HarnessDocument): string[] {
+  const names = result.sheets.flatMap((s) => sharedPlaces(s, doc)).flatMap((p) => p.names)
+  return doc.wires.filter((w) => w.ends.some((e) => names.includes(wireEndName(doc, e)))).map((w) => w.id)
+}
+
 /** Everything a sheet must keep to, however full it is and also where units overlap. */
 function expectTrue(result: CircuitResult, doc: HarnessDocument): void {
   for (const sheet of result.sheets) {
@@ -277,6 +296,11 @@ function expectTrue(result: CircuitResult, doc: HarnessDocument): void {
     const { dots, wrong } = joins(sheet, doc)
     expect(wrong).toEqual([])
     expect(dotsOf(sheet)).toEqual(dots)
+    // Nothing is drawn to a place that two terminals share, nor over it.
+    for (const { at, names } of sharedPlaces(sheet, doc)) {
+      const there = sheet.wires.filter((w) => segments(w.points).some((s) => inside(s, { ...at, w: 0, h: 0 })))
+      expect(there.map((w) => `${w.wireId} at ${names.join(' and ')}`)).toEqual([])
+    }
     // An arrow with its tip on a unit is named.
     for (const { wireId, points, arrow } of sheet.wires) {
       const tip = { ...points.at(-1)!, w: 0, h: 0 }
@@ -286,6 +310,7 @@ function expectTrue(result: CircuitResult, doc: HarnessDocument): void {
     }
   }
   expectEveryWireOnce(result, doc)
+  expect(result.notDrawn.map((n) => n.wireId)).toEqual(expect.arrayContaining(toSharedPlaces(result, doc)))
   // A wire with both ends on the sheets is only left out for a reason.
   for (const { wireId } of result.notDrawn)
     if (result.classes.get(wireId) !== 'not-drawn') {
@@ -588,21 +613,26 @@ describe('layoutCircuit on the generated fixture', () => {
     ])
   })
 
-  it('leaves out a wire whose terminal is under another one, and says why', () => {
+  it('draws no wire to a place that two terminals share, and says why', () => {
     // Without the library A1 is two cells wide and lies under Q1, and K1 under M1.
     const after = layoutCircuit(doc)
     expectTrue(after, doc)
     const [first] = after.sheets
     const drawn = (a: string, b: string): boolean => first.wires.some((w) => w.wireId === wireId(doc, a, b))
-    // Mains on Q1:1 comes first in the document, the supply of A1 later.
-    expect(drawn('XL1', 'Q1:1')).toBe(true)
-    expect(drawn('XP1', 'A1:24V')).toBe(false)
-    expect(after.notDrawn).toContainEqual({ wireId: wireId(doc, 'XP1', 'A1:24V'), from: 'XP1', to: 'A1:24V' })
+    // Neither mains on Q1:1 nor 24 V on A1:24V.
+    for (const [a, b] of [['XL1', 'Q1:1'], ['XP1', 'A1:24V']]) {
+      expect(drawn(a, b)).toBe(false)
+      expect(after.notDrawn).toContainEqual({ wireId: wireId(doc, a, b), from: a, to: b })
+    }
+    expect(first.crowded).toContain('Wire XL1 – Q1:1 is not drawn: Q1:1 is in the same place as A1:24V.')
     expect(first.crowded).toContain('Wire XP1 – A1:24V is not drawn: A1:24V is in the same place as Q1:1.')
-    expect(drawn('U1:V', 'M1:V')).toBe(true)
-    expect(drawn('A1:Q1', 'K1:A1')).toBe(false)
-    // Only the wires of covered terminals are missing.
-    expect(after.notDrawn.length).toBeLessThan(10)
+    // A wire to another sheet is missing on both, which say where the place is.
+    const why = 'A1:I1 is in the same place as Q1:3.'
+    expect(first.crowded).toContain(`Wire S1:14 – A1:I1 is not drawn: ${why}`)
+    expect(after.sheets[1].crowded).toEqual([`Wire S1:14 – A1:I1 is not drawn: on sheet 1 ${why}`])
+    // Only the wires of shared places are missing.
+    expect(after.notDrawn.map((n) => n.wireId)).toEqual(toSharedPlaces(after, doc))
+    expect(drawn('Q1:2', 'K1:1')).toBe(true)
   })
 
   it('gives the same result every time and under any ids', () => {
@@ -756,52 +786,91 @@ describe('layoutCircuit, sheets that do not fit', () => {
     expect(said).toContain('The arrows of wires SP1 – H5:1 and SP1 – H1:1 lie on each other.')
   })
 
-  it('keeps the wire that is first in the document, whichever kind of wire is behind it', () => {
+  it('draws no wire to a place that two terminals share, whichever wires they have', () => {
     const box = (name: string): Device => ({
       name,
       positions: '1',
       units: [{ key: 'b', symbol: 'box', top: ['1'] }],
       at: [['b', 0, 0]]
     })
-    const wires: [string, string][] = [
-      ['A1:1', 'H1:1'],
-      ['A2:1', 'H2:1']
-    ]
-    // Within the sheet, and to another sheet.
-    const draw = (list: [string, string][]): string[] => {
-      const { doc, catalog } = machine([box('A1'), box('A2'), lamp('H1', 3, 0), lamp('H2', 0, 0, 2)], list)
+    const draw = (list: [string, string][]): [notDrawn: string[], said: string[]] => {
+      const { doc, catalog } = machine([box('A1'), box('A2'), lamp('H1', 3, 0), lamp('H2', 0, 0, 2)], list, [
+        ['+24 V', 'top', 'XP1']
+      ])
       const result = layoutCircuit(doc, catalog)
       expectTrue(result, doc)
-      return result.notDrawn.map((n) => n.from)
+      return [result.notDrawn.map((n) => `${n.from} – ${n.to}`), result.sheets[0].crowded.slice(1)]
     }
-    expect(draw(wires)).toEqual(['A2:1'])
-    expect(draw([...wires].reverse())).toEqual(['A1:1'])
+    // Within the sheet, to another sheet and to a rail, each with the other terminal without a wire.
+    for (const far of ['H1:1', 'H2:1', 'XP1'])
+      expect(draw([['A1:1', far], ['H1:2', 'XP1']])).toEqual([
+        [`A1:1 – ${far}`],
+        [`Wire A1:1 – ${far} is not drawn: A1:1 is in the same place as A2:1.`]
+      ])
+    // With a wire each, and with one wire between the two.
+    expect(draw([['A2:1', 'H1:1'], ['H2:1', 'A1:1']])[0]).toEqual(['A2:1 – H1:1', 'H2:1 – A1:1'])
+    expect(draw([['A1:1', 'A2:1']])).toEqual([
+      ['A1:1 – A2:1'],
+      ['Wire A1:1 – A2:1 is not drawn: A1:1 is in the same place as A2:1.']
+    ])
+  })
+
+  it('says on both sheets of a wire which one has the shared place', () => {
+    const { doc, catalog } = machine([lamp('H1', 0, 0), lamp('H2', 0, 0, 2), lamp('H3', 0, 0, 2)], [['H1:1', 'H3:1']])
+    expect(layoutCircuit(doc, catalog).sheets.map((s) => s.crowded.at(-1))).toEqual([
+      'Wire H1:1 – H3:1 is not drawn: on sheet 2 H3:1 is in the same place as H2:1.',
+      'Wire H1:1 – H3:1 is not drawn: H3:1 is in the same place as H2:1.'
+    ])
+  })
+
+  it('counts a terminal the document does not have, a junction, and a device of the same name', () => {
+    const { doc, catalog } = machine(
+      [lamp('H1', 0, 0), lamp('H2', 0, 0), lamp('H3', 2, 0)],
+      [
+        ['H1:1', 'H3:1'],
+        ['SP1', 'H3:2']
+      ]
+    )
+    doc.connectors[1].designator = 'H1'
+    doc.splices.push({ id: 'SP2', designator: 'SP2', kind: 'clip' })
+    for (const ownerId of ['SP1', 'SP2'])
+      doc.circuit!.placements.push({ ownerId, unit: 'self', sheetId: 'sheet-1', column: 4, row: 2 })
+    const reasons = (): string[] =>
+      crowded(layoutCircuit(doc, catalog)).filter((c) => c.includes('is in the same place as'))
+    const second = 'Wire SP1 – H3:2 is not drawn: SP1 is in the same place as SP2.'
+    expect(reasons()).toEqual(['Wire H1:1 – H3:1 is not drawn: H1:1 is in the same place as H1:1.', second])
+    doc.connectors[1].designator = 'H2'
+    doc.connectors[1].cavities = []
+    expect(reasons()).toEqual(['Wire H1:1 – H3:1 is not drawn: H1:1 is in the same place as H2:1.', second])
   })
 
   it('takes a wire away at both ends, and gives its room to others', () => {
-    // A1:1 and A2:1 are in one place on sheet 1, H2:1 and H3:1 in one place on sheet 2.
-    const box = (name: string): Device => ({
-      name,
-      positions: '1',
-      units: [{ key: 'b', symbol: 'box', top: ['1'] }],
-      at: [['b', 0, 0]]
-    })
+    // The fifth terminal is level with a bottom rail, so that its wire is not drawn. H3:1 has another one.
+    const five = ['1', '2', '3', '4', '5']
     const { doc, catalog } = machine(
-      [box('A1'), box('A2'), lamp('H1', 1, 0, 2), lamp('H2', 0, 0, 2), lamp('H3', 0, 0, 2), lamp('H4', 3, 0)],
       [
-        ['A1:1', 'H1:1'],
-        ['A2:1', 'H2:1'],
-        ['H4:1', 'H3:1']
+        lamp('H1', 0, 0),
+        lamp('H2', 1, 0),
+        lamp('H3', 0, 0, 2),
+        { name: 'A1', positions: five.join(' '), units: [{ key: 'b', symbol: 'box', left: five }], at: [['b', 4, 4]] }
+      ],
+      [
+        ['H1:2', 'XPE'],
+        ['H2:2', 'XM1'],
+        ['A1:5', 'H3:1'],
+        ['H1:1', 'H3:1']
+      ],
+      [
+        ['PE', 'bottom', 'XPE'],
+        ['0 V', 'bottom', 'XM1']
       ]
     )
     const result = layoutCircuit(doc, catalog)
     expectTrue(result, doc)
-    // The second gives way to the first on sheet 1, so the third has sheet 2 to itself.
-    expect(result.notDrawn).toEqual([{ wireId: 'w2', from: 'A2:1', to: 'H2:1' }])
-    expect(result.sheets.map((s) => s.wires.map((w) => w.wireId))).toEqual([
-      ['w1', 'w3'],
-      ['w1', 'w3']
-    ])
+    expect(result.notDrawn.map((n) => n.wireId)).toEqual(['w3'])
+    // Alone on its terminal the arrow of the other goes straight up.
+    const { x, y } = pinAt(result.sheets[1], 'H3:1')
+    expect(result.sheets[1].wires).toEqual([{ wireId: 'w4', part: 'to', points: [{ x, y }, { x, y: y - 5 }], arrow: true }])
   })
 
   it('counts the column of the far pin, not of its unit', () => {
@@ -1170,8 +1239,10 @@ describe('sheets with units on top of each other', () => {
     const { doc, catalog } = crowd(seed, true)
     const result = layoutCircuit(doc, catalog)
     expectTrue(result, doc)
-    expect(result.notDrawn.length).toBeGreaterThan(0)
-    expect(result.notDrawn.length).toBeLessThan(doc.wires.length / 2)
+    // Only the wires of shared places are missing, and enough others are there to say something.
+    expect(result.notDrawn.map((n) => n.wireId)).toEqual(toSharedPlaces(result, doc))
+    expect(result.notDrawn.length).toBeGreaterThan(30)
+    expect(doc.wires.length - result.notDrawn.length).toBeGreaterThan(30)
   })
 })
 

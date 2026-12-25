@@ -57,8 +57,8 @@ function runsOver(line: Vec2[], points: Vec2[]): boolean {
 }
 
 describe('placeArrows, different terminals', () => {
-  it('gives a place that two terminals share to the first wire', () => {
-    const a = pin('A1:24V', 57.5, 47.5, 'up')
+  it('gives the room at two terminals close together to the first wire', () => {
+    const a = pin('A1:24V', 57.5, 45, 'up')
     const q = pin('Q1:1', 57.5, 47.5, 'up')
     const { arrows, dropped } = place([arrow('w1', q), arrow('w2', a)])
     expect(ids(arrows)).toEqual(['w1 from'])
@@ -68,11 +68,11 @@ describe('placeArrows, different terminals', () => {
   it('keeps the first wire in its place when a later one has fewer ways to go', () => {
     // w1 and w2 share a terminal and may go sideways, w3 can only go straight.
     const q = pin('Q1:1', 57.5, 47.5, 'up')
-    const { arrows, dropped } = place([arrow('w1', q), arrow('w2', q), arrow('w3', pin('A1:24V', 57.5, 47.5, 'up'))])
+    const { arrows, dropped } = place([arrow('w1', q), arrow('w2', q), arrow('w3', pin('A1:24V', 57.5, 45, 'up'))])
     expect(ids(arrows)).toEqual(['w1 from', 'w2 from'])
     expect([...dropped.keys()]).toEqual(['w3'])
     // The other way round the straight one stays and the two give way.
-    const turned = place([arrow('w3', pin('A1:24V', 57.5, 47.5, 'up')), arrow('w1', q), arrow('w2', q)])
+    const turned = place([arrow('w3', pin('A1:24V', 57.5, 45, 'up')), arrow('w1', q), arrow('w2', q)])
     expect(ids(turned.arrows)).toEqual(['w3 from'])
     expect([...turned.dropped.keys()]).toEqual(['w1', 'w2'])
   })
@@ -81,9 +81,9 @@ describe('placeArrows, different terminals', () => {
     // w2 has no room beside w1. Its other end would be in the way of w3.
     const { arrows, dropped } = place([
       arrow('w1', pin('Q1:1', 57.5, 47.5, 'up')),
-      arrow('w2', pin('A1:24V', 57.5, 47.5, 'up')),
+      arrow('w2', pin('A1:24V', 57.5, 45, 'up')),
       arrow('w2', pin('A1:0V', 217.5, 70, 'down'), 'to'),
-      arrow('w3', pin('K1:2', 217.5, 70, 'down'))
+      arrow('w3', pin('K1:2', 217.5, 72.5, 'down'))
     ])
     expect(ids(arrows)).toEqual(['w1 from', 'w3 from'])
     expect([...dropped.keys()]).toEqual(['w2'])

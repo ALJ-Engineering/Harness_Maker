@@ -6,7 +6,7 @@ import { unitName } from './edit'
 import { BOTTOM_RAIL_Y, COL_W, COLS, ROWS, TOP_RAIL_Y, unitRect } from './grid'
 import type { DrawnWire } from './layout'
 import { routeSheet, type RouteRequest } from './route'
-import { grow, near, samePoint, unitOf, type PlacedSymbol } from './scene'
+import { grow, near, unitOf, type PlacedSymbol } from './scene'
 import { CONTACT_SYMBOLS } from './symbols/pins'
 import type { PlacedText } from './texts'
 import { unitTexts } from './unitTexts'
@@ -21,7 +21,7 @@ export interface SheetWires {
   symbolTexts: PlacedText[]
   wires: DrawnWire[]
   arrows: PlacedArrow[]
-  /** Wires that would look joined to another terminal, and are not in `wires`. */
+  /** Wires without room for an arrow, and not in `wires`. */
   dropped: Map<Id, Dropped>
   crowded: string[]
 }
@@ -32,13 +32,49 @@ interface Gone {
   why: string
 }
 
+/** The name of a pin's terminal, also one the document does not have. */
+const pinName = (all: Whole, unit: ResolvedUnit, { endpoint, label }: UnitPin): string =>
+  endpoint ? all.name(endpoint) : `${unit.designator}:${label}`
+
+/**
+ * The wires to a place where units on top of each other have a terminal each.
+ * There a wire of one would look like a wire of both, so none of them is drawn,
+ * also when only one of the terminals has any.
+ */
+function onSharedPlaces(all: Whole): Map<Id, Gone> {
+  const pins = new Map<string, { unit: ResolvedUnit; name: string }[]>()
+  const spot = ({ sheet, column, row }: Place, pin: UnitPin): string => {
+    const { x, y } = cellCorner(column, row)
+    return `${sheet}:${x + pin.x},${y + pin.y}`
+  }
+  for (const [unit, place] of all.places)
+    for (const pin of unit.pins) {
+      const at = spot(place, pin)
+      pins.set(at, [...(pins.get(at) ?? []), { unit, name: pinName(all, unit, pin) }])
+    }
+  const gone = new Map<Id, Gone>()
+  for (const wire of all.doc.wires) {
+    if (all.classes.get(wire.id) === 'not-drawn') continue
+    for (const ep of wire.ends) {
+      const end = endOf(all, ep)
+      if (!end || 'rail' in end || gone.has(wire.id)) continue
+      const { place, pin } = end
+      const others = pins.get(spot(place, pin))!.filter((p) => p.unit !== place.unit)
+      if (!others.length) continue
+      const why = `${all.name(ep)} is in the same place as ${others.map((p) => p.name).join(' and ')}`
+      gone.set(wire.id, { sheet: place.sheet, why })
+    }
+  }
+  return gone
+}
+
 /**
  * The wires of all sheets, and those that are not drawn. A wire without a clear
  * arrow on one sheet is left out on both. The others may then have its room, so
  * its sheets are done again.
  */
 export function drawWires(all: Whole): { sheets: SheetWires[]; gone: Set<Id> } {
-  const gone = new Map<Id, Gone>()
+  const gone = onSharedPlaces(all)
   const sheets = all.rails.map((_, i) => sheetWires(all, i + 1, gone))
   for (;;) {
     // One that is behind another of these may have room without it. The first of them is behind none.
@@ -47,7 +83,7 @@ export function drawWires(all: Whole): { sheets: SheetWires[]; gone: Set<Id> } {
     sheets.forEach(({ dropped }, i) => {
       for (const [id, reason] of dropped)
         if (!gone.has(id) && !reason.behind.some((b) => found.has(b)))
-          gone.set(id, { sheet: i + 1, why: whyNot(all, i + 1, id, reason) })
+          gone.set(id, { sheet: i + 1, why: whyNot(all, id, reason) })
     })
     const now = [...gone.keys()].slice(before)
     if (!now.length) break
@@ -85,20 +121,15 @@ const pinsOf = (all: Whole, wire: Wire): { name: string; pin: PinEnd & { sheet: 
   })
 const sheetsOf = (all: Whole, wire: Wire): number[] => pinsOf(all, wire).map((p) => p.pin.sheet)
 
-/** The reason a wire is not drawn on a sheet, for a person who has to find it by its terminals. */
-function whyNot(all: Whole, number: number, id: Id, { at, touches }: Dropped): string {
+/** The reason a wire has no arrow on a sheet, for a person who has to find it by its terminals. */
+function whyNot(all: Whole, id: Id, { at, touches }: Dropped): string {
   const wire = (wireId: Id): Wire => all.doc.wires.find((w) => w.id === wireId)!
   const where = 'rail' in at ? `rail ${at.rail.name}` : pinsOf(all, wire(id)).find((p) => p.pin.key === at.key)!.name
   const [kind, what] = [touches.slice(0, touches.indexOf(':')), touches.slice(touches.indexOf(':') + 1)]
   if (kind === 'pin') return `its arrow at ${where} would touch terminal ${what}`
   if (kind === 'rail')
     return `its arrow at ${where} would touch rail ${all.doc.circuit!.rails.find((r) => r.id === what)!.name}`
-  const other = wire(what)
-  const there = pinsOf(all, other).find(
-    ({ pin }) => 'key' in at && pin.sheet === number && pin.key !== at.key && samePoint(pin, at)
-  )
-  if (there) return `${where} is in the same place as ${there.name}`
-  return what === id ? 'its two arrows would touch' : `its arrow at ${where} would touch wire ${all.title(other)}`
+  return what === id ? 'its two arrows would touch' : `its arrow at ${where} would touch wire ${all.title(wire(what))}`
 }
 
 /** The unit a unit refers to: a contact to its coil, any other to the device's first placed one. */
@@ -143,7 +174,7 @@ function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires
       pins: unit.pins.map((q) => ({
         x: x + q.x,
         y: y + q.y,
-        name: q.endpoint ? all.name(q.endpoint) : `${unit.designator}:${q.label}`
+        name: pinName(all, unit, q)
       }))
     }
   })
