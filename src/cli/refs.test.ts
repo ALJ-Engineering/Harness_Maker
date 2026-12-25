@@ -82,6 +82,15 @@ describe('parseUnitRef', () => {
     expect(r('CAN-1')).toEqual({ ownerId: 'k1' })
   })
 
+  it('takes the name of a shield in the findings too, if nothing else is called so', () => {
+    expect(r('CAN-1 shield b')).toEqual({ ownerId: 'k1', unit: 'shield:b' })
+    expect(r('CAN-1 shield c')).toHaveProperty('error')
+    expect(r('CAN-9 shield a')).toEqual({ error: "no body or cable 'CAN-9' (have: X1, X1.2, T1, SP1, CAN-1, PWR)" })
+    const d = withDots()
+    d.connectors[0].designator = 'CAN-1 shield b'
+    expect(r('CAN-1 shield b', d)).toEqual({ ownerId: 'c1' })
+  })
+
   it('tries a designator with a dot whole first, then splits at the last dot', () => {
     expect(r('X1.2')).toEqual({ ownerId: 'c2' })
     expect(r('X1.2.coil')).toEqual({ ownerId: 'c2', unit: 'coil' })

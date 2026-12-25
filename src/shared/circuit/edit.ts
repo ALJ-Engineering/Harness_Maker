@@ -1,7 +1,7 @@
 import type { DrawingType, HarnessDocument, Id, Rail, UnitPlacement } from '../model/schema'
 import { CELL_COLUMNS, CELL_ROWS } from '../model/circuitLayout'
 import { newId } from '../model/ids'
-import type { CircuitUnits, ResolvedUnit } from './units'
+import { unitName, type CircuitUnits, type ResolvedUnit } from './units'
 import { effectivePlacements } from './wires'
 
 /**
@@ -13,11 +13,6 @@ import { effectivePlacements } from './wires'
 
 /** No `apply` = nothing to change: the store adds no undo step. */
 export type CircuitEdit = { error: string } | { apply?: (d: HarnessDocument) => void; summary: string }
-
-/** `K1.coil`; a splice or free terminal is its designator alone. */
-export function unitName(designator: string, key: string): string {
-  return key === 'self' ? designator : `${designator}.${key}`
-}
 
 /** The designator of whatever can own a unit, or undefined for an unknown id. */
 export function ownerName(doc: HarnessDocument, id: Id): string | undefined {
@@ -145,7 +140,18 @@ export function planPlace(
   const inside = (v: number, size: number, count: number): boolean => Number.isInteger(v) && v >= 0 && v + size <= count
   if (!inside(p.column, unit.cols, CELL_COLUMNS) || !inside(p.row, unit.rows, CELL_ROWS)) {
     const size = [unit.cols > 1 && `${unit.cols} columns`, unit.rows > 1 && `${unit.rows} rows`].filter(Boolean)
-    const where = size.length ? `it takes ${size.join(' and ')}, so it can start in columns` : 'columns are'
+    let where = size.length ? `it takes ${size.join(' and ')}, so it can start in columns` : 'columns are'
+    // The cell may be there, but not those the unit needs beside or under it.
+    const short = [
+      p.column + unit.cols > CELL_COLUMNS
+        ? `${unit.cols} columns wide, and the row has ${CELL_COLUMNS - p.column} left`
+        : '',
+      p.row + unit.rows > CELL_ROWS
+        ? `${unit.rows} rows high, and the column has ${CELL_ROWS - p.row} left`
+        : ''
+    ].filter(Boolean)
+    if (short.length && inside(p.column, 1, CELL_COLUMNS) && inside(p.row, 1, CELL_ROWS))
+      where = `it is ${short.join('; it is ')}. It can start in columns`
     return {
       error: `${name} does not fit there: ${where} 0 to ${CELL_COLUMNS - unit.cols} and rows 0 to ${CELL_ROWS - unit.rows}.`
     }

@@ -49,6 +49,15 @@ export interface CircuitUnits {
   missingRecords: { ownerId: Id; designator: string; partNumber: string }[]
 }
 
+/** What an operation calls a unit: `K1.coil`. A splice or free terminal is its designator alone. */
+export function unitName(designator: string, key: string): string {
+  return key === 'self' ? designator : `${designator}.${key}`
+}
+
+/** What the sheets and the findings call it. A shield is as at the end of its wire: `CBL1 shield a`. */
+export const unitTitle = ({ designator, key, symbol }: ResolvedUnit): string =>
+  symbol === 'shield' ? `${designator} ${key.replace(':', ' ')}` : unitName(designator, key)
+
 const CELL_W = 40
 const CELL_H = 37.5
 /** Where the one, two or three top or bottom pins of a box column sit. */

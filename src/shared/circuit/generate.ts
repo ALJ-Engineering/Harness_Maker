@@ -3,8 +3,8 @@ import { CELL_COLUMNS, CELL_ROWS } from '../model/circuitLayout'
 import { natCompare } from '../model/anchors'
 import { newId } from '../model/ids'
 import type { CircuitRole } from '../parts/librarySchema'
-import { unitName, type CircuitEdit } from './edit'
-import type { CircuitUnits, ResolvedUnit, UnitPin } from './units'
+import type { CircuitEdit } from './edit'
+import { unitName, unitTitle, type CircuitUnits, type ResolvedUnit, type UnitPin } from './units'
 import { unplacedUnits } from './wires'
 
 /**
@@ -294,7 +294,7 @@ export function planGenerate(doc: HarnessDocument, units: CircuitUnits): Circuit
     placements.length
       ? `Placed ${count(placements.length, 'unit')}, ${count(added.length, 'new sheet')}.`
       : 'Nothing to place.',
-    tooBig.length && `Not placed, too big for a sheet: ${list(tooBig, (u) => unitName(u.designator, u.key))}.`,
+    tooBig.length && `Not placed, too big for a sheet: ${list(tooBig, unitTitle)}.`,
     boxes.length && `Boxes: ${list(boxes, (u) => `${u.designator} ${described(u.ownerId)}`)}.`,
     !doc.circuit?.rails.length && railHint(doc)
   ]

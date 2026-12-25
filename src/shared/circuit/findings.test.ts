@@ -133,17 +133,33 @@ describe('circuitFindings, one fault each', () => {
     ])
   })
 
+  it('circuit-unit-not-placed: a shield has the name it has at the end of its wire', () => {
+    const d = generated()
+    run(d.doc, planUnplace(d.doc, { ownerId: 'cable-CBL1', unit: 'shield:a' }))
+    expect(lines(d)).toEqual([
+      'error wire-not-drawn: Wire CBL1 drain CBL1 shield a – U1:PE2 is not drawn: CBL1 shield a has no place on a sheet',
+      'warning unit-not-placed: CBL1 shield a has wires, but no place on a sheet'
+    ])
+    // So it has in what a sheet says about it.
+    const { doc } = generated()
+    const { sheetId, column, row } = doc.circuit!.placements.find((p) => p.ownerId === 'conn-U1' && p.unit === 'ctrl')!
+    Object.assign(doc.circuit!.placements.find((p) => p.unit === 'shield:a')!, { sheetId, column, row })
+    const said = lines({ doc, parts: d.parts }).filter((l) => l.includes('CBL1'))
+    expect(said).toContain('warning cell-conflict: Sheet 4: CBL1 shield a and U1.ctrl overlap.')
+    expect(said.filter((l) => l.includes('shield:'))).toEqual([])
+  })
+
   it('circuit-unknown-unit: a placement of a unit the part does not have', () => {
     const d = generated()
     const { units } = circuitOf(d.parts, 'EX-CONTACTOR')
     units.find((u) => u.key === 'aux')!.key = 'help'
     expect(lines(d)).toEqual([
+      'warning unknown-unit: K1: EX-CONTACTOR has no unit aux, so nothing is drawn in its place',
       'error wire-not-drawn: Wire W16 XP2 – K1:13 is not drawn: K1.help has no place on a sheet',
       'error wire-not-drawn: Wire W17 K1:14 – H1:1 is not drawn: K1.help has no place on a sheet',
-      'warning unit-not-placed: K1.help has wires, but no place on a sheet',
-      'warning unknown-unit: K1: EX-CONTACTOR has no unit aux, so nothing is drawn in its place'
+      'warning unit-not-placed: K1.help has wires, but no place on a sheet'
     ])
-    expect(refs(d).at(-1)).toBe('connector conn-K1')
+    expect(refs(d)[0]).toBe('connector conn-K1')
     // Two of them are one line.
     units.find((u) => u.key === 'main')!.key = 'poles'
     expect(lines(d).filter((l) => l.includes('unknown-unit'))).toEqual([

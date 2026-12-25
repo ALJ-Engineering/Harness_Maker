@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import type { HarnessDocument } from '../model/schema'
 import { pruneCircuitLayout } from '../model/circuitLayout'
 import { serializeDocument } from '../model/serialize'
+import { LibraryCatalog } from '../parts/catalog'
+import { newLibraryPart, refOf } from '../parts/librarySchema'
 import { circuitFixture } from './fixture'
 import {
   planDrawingType,
@@ -222,11 +224,30 @@ describe('planPlace', () => {
       expect(errorOf(place(doc, 'conn-Q1', 'main', 1, column, row))).toBe(
         'Q1.main does not fit there: columns are 0 to 9 and rows 0 to 4.'
       )
+    // One column is left there, and column 10 is no column at all.
     expect(errorOf(place(doc, 'conn-U1', 'power', 1, 9, 0))).toBe(
-      'U1.power does not fit there: it takes 2 columns, so it can start in columns 0 to 8 and rows 0 to 4.'
+      'U1.power does not fit there: it is 2 columns wide, and the row has 1 left. It can start in columns 0 to 8 and rows 0 to 4.'
     )
+    for (const [column, row] of [[10, 0], [9, 5], [-1, 0]])
+      expect(errorOf(place(doc, 'conn-U1', 'power', 1, column, row))).toBe(
+        'U1.power does not fit there: it takes 2 columns, so it can start in columns 0 to 8 and rows 0 to 4.'
+      )
     for (const sheet of [0, 4, 1.5])
       expect(errorOf(place(doc, 'conn-Q1', 'main', sheet, 5, 0))).toBe(`Sheet must be 1 to 3; 3 adds a sheet.`)
+  })
+
+  it('says that a high unit has too few rows left', () => {
+    const doc = circuitFixture().doc
+    const part = newLibraryPart('connector', 'EX-HIGH')
+    part.connector = {
+      cavities: ['1', '2', '3', '4', '5'].map((position) => ({ position })),
+      circuit: { units: [{ key: 'h', symbol: 'box', left: ['1', '2', '3', '4', '5'] }] }
+    }
+    doc.connectors.push({ id: 'conn-X9', designator: 'X9', housing: refOf(part), cavities: [] })
+    const units = resolveUnits(doc, new LibraryCatalog([part]))
+    expect(errorOf(planPlace(doc, units, { ownerId: 'conn-X9', unit: 'h', sheet: 1, column: 0, row: 4 }))).toBe(
+      'X9.h does not fit there: it is 2 rows high, and the column has 1 left. It can start in columns 0 to 9 and rows 0 to 3.'
+    )
   })
 
   it('refuses a box bigger than a sheet', () => {

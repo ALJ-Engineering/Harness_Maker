@@ -2,7 +2,6 @@ import type { Endpoint, HarnessDocument, Id, Rail, Vec2, Wire } from '../model/s
 import { endpointHandleId } from '../model/endpoints'
 import { allOf, cavitiesOf, either, withOwnWireIds } from '../model/sameIds'
 import type { Rect } from '../print/sheet'
-import { unitName } from './edit'
 import { BOTTOM_RAIL_Y, CELLS_X, COL_W, COLS, TOP_RAIL_Y } from './grid'
 import { LabelWriter } from './labels'
 import { unclearWires } from './sameIds'
@@ -11,7 +10,7 @@ import { drawWires, type SheetWires } from './sheetWires'
 import { tableBand } from './tables'
 import { flat, SMALL, textLine, thickness, widthMm, WIRE_SIZE, type Block, type PlacedText } from './texts'
 import { pointTexts } from './unitTexts'
-import { resolveUnits, type CircuitCatalog, type CircuitUnits, type ResolvedUnit } from './units'
+import { resolveUnits, unitTitle, type CircuitCatalog, type CircuitUnits, type ResolvedUnit } from './units'
 import { endOf, railRefs, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
 import { wireNames, wireTitle, type WireNames } from './wireNames'
 import { classifyWires, effectivePlacements, type WireClass } from './wires'
@@ -19,7 +18,7 @@ import { classifyWires, effectivePlacements, type WireClass } from './wires'
 /**
  * Everything on each sheet of the PLC schematic, as data in mm: what is printed
  * inside the frame except the title strip, the column numbers and the symbols.
- * What does not fit is still there in some form, and named in `crowded`. Only a
+ * What does not fit is still there in some form, and named in `notes`. Only a
  * wire that would look joined to another terminal is left out.
  */
 
@@ -52,10 +51,10 @@ export interface SheetLayout {
   texts: PlacedText[]
   /** A long table is several entries. */
   tables: { ownerId: Id; unit: string; rect: Rect; rows: ContactRow[] }[]
-  /** One without room is in `crowded` in full, and its `rect` is empty. */
+  /** One without room is in `notes` in full, and its `rect` is empty. */
   links: { wireId: Id; railId: Id; from: string; to: string; label: string; rect: Rect }[]
   notes: Note[]
-  /** The texts of `notes`. */
+  /** The texts of `notes`, for the tests: nothing else reads them. */
   crowded: string[]
 }
 
@@ -67,7 +66,7 @@ export interface CircuitResult {
   wire: WireNames
   /**
    * Wires with an end that is on no sheet, those that cannot be told from another by their ids, and those
-   * `crowded` gives a reason for. `name` is as in `WireNames`, `reason` goes after a colon.
+   * `notes` give a reason for. `name` is as in `WireNames`, `reason` goes after a colon.
    */
   notDrawn: { wireId: Id; name: string; from: string; to: string; reason: string }[]
   missingSymbols: string[] // part numbers without a record
@@ -196,7 +195,7 @@ function noPlace(all: Whole, wire: Wire): string {
   for (const ep of wire.ends) {
     const hit = all.units.at(ep)
     if (!hit) return 'one of its ends is not in the harness'
-    if ('unit' in hit && !all.places.has(hit.unit)) missing.add(unitName(hit.unit.designator, hit.unit.key))
+    if ('unit' in hit && !all.places.has(hit.unit)) missing.add(unitTitle(hit.unit))
   }
   return `${[...missing].join(' and ')} ${missing.size > 1 ? 'have' : 'has'} no place on a sheet`
 }
@@ -224,7 +223,7 @@ function layoutSheet(
     const variants = pointTexts(unit, { x: x + unit.pins[0].x, y: y + unit.pins[0].y })
     const found = variants.find((v) => scene.freeAll(v))
     if (!found)
-      notes.push({ text: `No room for the name of ${unitName(unit.designator, unit.key)}.`, refs: [unitRef(all.doc, unit)] })
+      notes.push({ text: `No room for the name of ${unitTitle(unit)}.`, refs: [unitRef(all.doc, unit)] })
     scene.addTexts(found ?? variants[0])
   }
 

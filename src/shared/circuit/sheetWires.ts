@@ -2,7 +2,6 @@ import type { Endpoint, Id, Rail, Vec2, Wire } from '../model/schema'
 import { endpointHandleId } from '../model/endpoints'
 import type { Rect } from '../print/sheet'
 import { arrowBlocked, placeArrows, type Dropped, type PinEnd, type PlacedArrow, type Stub } from './arrows'
-import { unitName } from './edit'
 import { BOTTOM_RAIL_Y, COL_W, COLS, ROWS, TOP_RAIL_Y, unitRect } from './grid'
 import type { DrawnWire } from './layout'
 import { routeSheet, type RouteRequest } from './route'
@@ -10,7 +9,7 @@ import { grow, near, unitOf, type PlacedSymbol } from './scene'
 import { CONTACT_SYMBOLS } from './symbols/pins'
 import type { PlacedText } from './texts'
 import { unitTexts } from './unitTexts'
-import type { ResolvedUnit, UnitPin } from './units'
+import { unitTitle, type ResolvedUnit, type UnitPin } from './units'
 import { cellCorner, endOf, railRefs, refOf, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
 
 /** The symbols of every sheet with their texts, and the wires between them as lines and arrows. */
@@ -158,7 +157,7 @@ function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires
   })
   const symbolTexts: PlacedText[] = []
   for (const { unit, x, y, rect, place } of placed) {
-    const name = unitName(unit.designator, unit.key)
+    const name = unitTitle(unit)
     const refs = [unitRef(all.doc, unit)]
     if (place.column + unit.cols > COLS || place.row + unit.rows > ROWS)
       notes.push({ kind: 'conflict', text: `${name} runs off the sheet.`, refs })
@@ -184,7 +183,7 @@ function sheetWires(all: Whole, number: number, gone: Map<Id, Gone>): SheetWires
     for (let j = i + 1; j < placed.length; j++) {
       if (!near(symbols[i].area, symbols[j].area)) continue
       const b = placed[j].unit
-      const text = `${unitName(a.designator, a.key)} and ${unitName(b.designator, b.key)} overlap.`
+      const text = `${unitTitle(a)} and ${unitTitle(b)} overlap.`
       notes.push({ kind: 'conflict', text, refs: [unitRef(all.doc, a), unitRef(all.doc, b)] })
     }
   })

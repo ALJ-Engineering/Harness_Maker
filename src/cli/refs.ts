@@ -109,7 +109,7 @@ export function spliceNamed(doc: HarnessDocument, s: string): { spliceId: Id } |
  * What a PLC-schematic op names, as `unitName` prints it:
  *   `K14.coil`       unit "coil" of the device K14
  *   `K14`            the whole device; `SP1`, `T1` that splice / free terminal
- *   `CBL1.shield:a`  shield end a of the cable CBL1
+ *   `CBL1.shield:a`  shield end a of the cable CBL1, or `CBL1 shield a` as the findings have it
  * A designator may hold a dot, so the whole text is tried first, then the split
  * at the last dot. Whether the owner has such a unit is the caller's to check:
  * that takes the library.
@@ -122,10 +122,10 @@ export function parseUnitRef(doc: HarnessDocument, s: string): { ownerId: Id; un
   let name = s
   let unit: string | undefined
   let owners = all.filter((o) => o.name === s)
-  const dot = s.lastIndexOf('.')
-  if (!owners.length && dot >= 0) {
-    name = s.slice(0, dot)
-    unit = s.slice(dot + 1)
+  const split = /^(.+) (shield) ([ab])$/.exec(s)?.slice(1) ?? /^(.*)\.([^.]*)$/s.exec(s)?.slice(1)
+  if (!owners.length && split) {
+    name = split[0]
+    unit = split.slice(1).join(':')
     owners = all.filter((o) => o.name === name)
     // A shield tells a cable from a device of the same name: nothing else has one, and a cable has nothing else.
     const fitting = owners.filter((o) => o.cable === unit!.startsWith('shield:'))

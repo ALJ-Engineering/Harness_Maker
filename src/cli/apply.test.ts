@@ -965,7 +965,7 @@ describe('PLC schematic operations', () => {
       [place('K1.coil', 0), 'Sheet must be 1 to 5; 5 adds a sheet.'],
       [place('K1.coil', 1, 10), 'K1.coil does not fit there: columns are 0 to 9 and rows 0 to 4.'],
       [place('K1.coil', 1, 0, -1), 'K1.coil does not fit there: columns are 0 to 9 and rows 0 to 4.'],
-      [place('U1.power', 1, 9), 'U1.power does not fit there: it takes 2 columns, so it can start in columns 0 to 8 and rows 0 to 4.'],
+      [place('U1.power', 1, 9), 'U1.power does not fit there: it is 2 columns wide, and the row has 1 left. It can start in columns 0 to 8 and rows 0 to 4.'],
       [place('K1.coil', 1, 1, 0), 'Q1.main is already there.'],
       [{ op: 'circuit-unplace' }, 'give either unit or all: true'],
       [{ op: 'circuit-unplace', unit: 'K1', all: true }, 'give either unit or all: true, not both'],
@@ -1094,13 +1094,16 @@ describe('PLC schematic operations', () => {
     })
     const doc = await docOnDisk()
     const findings = circuitFindings(doc, layoutCircuit(doc, lib.catalog))
-    const unplaced = findings.filter((f) => f.ruleId === 'circuit-unit-not-placed').map((f) => f.message.split(' ')[0])
-    expect(unplaced).toEqual(['CBL1.shield:a', 'K1.coil'])
-    expect((await shown()).unplaced).toEqual(unplaced)
+    const unplaced = findings.filter((f) => f.ruleId === 'circuit-unit-not-placed').map((f) => f.message.split(' has ')[0])
+    expect(unplaced).toEqual(['CBL1 shield a', 'K1.coil'])
+    expect((await shown()).unplaced).toEqual(['CBL1.shield:a', 'K1.coil'])
     for (const [column, unit] of unplaced.entries())
       summaryOf(await edit([{ op: 'circuit-place', unit, sheet: 5, column, row: 0 }]))
     // The unit its part does not have is listed too: it keeps the sheet from being empty.
     expect(cellsOf(await shown())).toHaveProperty(['S1.old'], '1.9 r4')
+    expect(await refusal({ op: 'circuit-place', unit: 'S1.old', sheet: 5, column: 5, row: 0 })).toEqual([
+      "S1 has no unit 'old' (units: S1.b); the place it still has in the layout can only be unplaced"
+    ])
     expect(findings.map((f) => f.message)).toContain('S1: EX-BUTTON has no unit old, so nothing is drawn in its place')
     expect(summaryOf(await edit([{ op: 'circuit-unplace', unit: 'S1.old' }]))).toEqual(['Unplaced S1.old.'])
   })

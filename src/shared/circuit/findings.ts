@@ -6,11 +6,11 @@ import { computeNets } from '../model/nets'
 import { sharing, withOwnWireIds } from '../model/sameIds'
 import type { HarnessDocument, Id, Rail, Wire } from '../model/schema'
 import { bodyOf } from '../print/names'
-import { unitName } from './edit'
 import { circuitEmptyReason, wireEndName, type CircuitResult } from './layout'
 import { sameIdFindings } from './sameIds'
 import { CONTACT_SYMBOLS, OPERATED_SYMBOLS } from './symbols/pins'
 import { listed } from './texts'
+import { unitTitle } from './units'
 import { railRefs, unitRef, wireRef } from './whole'
 import { coresNotListed, wireTitle } from './wireNames'
 import { unplacedUnits } from './wires'
@@ -44,11 +44,12 @@ export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Fi
   return [
     ...sameIds,
     ...railNets(doc),
+    // Before the wires that are not drawn for it.
+    ...unknownUnits(doc, result),
     ...result.notDrawn.map((n) =>
       finding('wire-not-drawn', 'error', `Wire ${wireTitle(n)} is not drawn: ${n.reason}`, [{ kind: 'wire', id: n.wireId }])
     ),
     ...unitsNotPlaced(doc, result),
-    ...unknownUnits(doc, result),
     ...sheetNotes(result, 'conflict', 'cell-conflict'),
     ...sheetNotes(result, undefined, 'crowded'),
     ...contactsWithoutCoil(doc, result),
@@ -96,7 +97,7 @@ function unitsNotPlaced(doc: HarnessDocument, { units }: CircuitResult): Finding
       u.cols > CELL_COLUMNS || u.rows > CELL_ROWS
         ? `is too big for a sheet: it takes ${size}, and a sheet has ${CELL_COLUMNS} and ${CELL_ROWS}`
         : 'has wires, but no place on a sheet'
-    return finding('unit-not-placed', 'warning', `${unitName(u.designator, u.key)} ${why}`, [unitRef(doc, u)])
+    return finding('unit-not-placed', 'warning', `${unitTitle(u)} ${why}`, [unitRef(doc, u)])
   })
 }
 

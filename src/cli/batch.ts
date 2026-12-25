@@ -11,11 +11,10 @@ import {
   planRail,
   planSheet,
   planUnplace,
-  unitName,
   type CircuitEdit
 } from '@shared/circuit/edit'
 import { generateBlocked, planGenerate } from '@shared/circuit/generate'
-import { resolveUnits, type CircuitUnits } from '@shared/circuit/units'
+import { resolveUnits, unitName, type CircuitUnits } from '@shared/circuit/units'
 import { effectivePlacements } from '@shared/circuit/wires'
 import { refOf, type LibraryPart, type PartKind } from '@shared/parts/librarySchema'
 import { useHarnessStore } from '../renderer/src/store'
@@ -753,7 +752,10 @@ class Batch {
     // Anything but a cable has at least one unit.
     if (!has.length) return `${owner} has no unit: no wire ends on its shield`
     const record = units.missingRecords.find((m) => m.ownerId === ownerId)
-    const why = record ? `; ${incompleteReasons(record.partNumber, this.lib).join('; ')}` : ''
+    // `circuit-unplace` takes one that still has a place, so it does not get here with it.
+    const placed = doc.circuit?.placements.some((p) => p.ownerId === ownerId && p.unit === unit)
+    let why = placed ? '; the place it still has in the layout can only be unplaced' : ''
+    if (record) why = `; ${incompleteReasons(record.partNumber, this.lib).join('; ')}`
     return `${owner} has no unit '${unit}' (units: ${this.unitNames(doc, ownerId, has)})${why}`
   }
 }

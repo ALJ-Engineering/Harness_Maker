@@ -1,11 +1,10 @@
 import type { Rail, Wire } from '../model/schema'
 import type { Rect } from '../print/sheet'
-import { unitName } from './edit'
 import { CELLS_X, COL_W, COLS, TABLE_BAND } from './grid'
 import type { ContactRow, SheetLayout } from './layout'
 import { CONTACT_SYMBOLS } from './symbols/pins'
 import { flat, LEADING, oneLine, SMALL, textLine, textLines, widthMm, wrap, type PlacedText } from './texts'
-import type { ResolvedUnit } from './units'
+import { unitTitle, type ResolvedUnit } from './units'
 import { refOf, unitRef, wireRef, type Note, type Place, type Whole } from './whole'
 
 /** The terminals of a contact: `13–14`, `1–2, 3–4, 5–6`, `11–12/14`. */
@@ -82,7 +81,7 @@ export function tableBand(
       const rect = take(place.column, (heading.length + count) * lineH + 2 * pad)
       if (!rect) {
         const contents = part.map((i) => `${i.row.terminals} ${i.where}`).join('; ')
-        const text = `No room for the contacts of ${unitName(coil.designator, coil.key)}: ${contents}.`
+        const text = `No room for the contacts of ${unitTitle(coil)}: ${contents}.`
         notes.push({ text, refs: [unitRef(all.doc, coil)] })
         continue
       }

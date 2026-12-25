@@ -1,8 +1,8 @@
 import type { HarnessDocument } from '@shared/model/schema'
 import { natCompare } from '@shared/model/anchors'
 import { isCircuit } from '@shared/model/circuitLayout'
-import { ownerName, unitName } from '@shared/circuit/edit'
-import { resolveUnits, type CircuitCatalog } from '@shared/circuit/units'
+import { ownerName } from '@shared/circuit/edit'
+import { resolveUnits, unitName, type CircuitCatalog } from '@shared/circuit/units'
 import { unplacedUnits } from '@shared/circuit/wires'
 
 /** The layout of a PLC schematic. Units have the names the `circuit-*` ops take; sheets count from 1, cells from 0. */
