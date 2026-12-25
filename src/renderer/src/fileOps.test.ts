@@ -88,17 +88,80 @@ describe('skippedPictureLine — the >5 MB export warning (I3)', () => {
   })
 })
 
-describe('exportPdf', () => {
-  /** What the hook gives a component. */
-  function fileOps(): ReturnType<typeof useFileOps> {
-    let ops: ReturnType<typeof useFileOps> | undefined
-    const Probe = (): null => {
-      ops = useFileOps()
-      return null
-    }
-    renderToStaticMarkup(createElement(Probe))
-    return ops!
+/** What the hook gives a component. */
+function fileOps(): ReturnType<typeof useFileOps> {
+  let ops: ReturnType<typeof useFileOps> | undefined
+  const Probe = (): null => {
+    ops = useFileOps()
+    return null
   }
+  renderToStaticMarkup(createElement(Probe))
+  return ops!
+}
+
+describe('File, New', () => {
+  const s = () => useHarnessStore.getState()
+  const confirm = vi.fn<(question: string) => boolean>()
+  beforeEach(() => {
+    confirm.mockReset().mockReturnValue(true)
+    vi.stubGlobal('window', { confirm })
+    s().setDocument(demoDocument(), '/x/m.harness.json', undefined, { pinSheetOrigin: false })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  const rename = (to: string): void => s().applyEdit((d) => void (d.connectors[0].designator = to))
+  /** File, New and then a type; `meanwhile` happens while the dialog asks for it. */
+  const startNew = (meanwhile = (): void => {}): void => {
+    const { confirmDiscard, newDoc } = fileOps()
+    const agreed = confirmDiscard()
+    if (!agreed) return
+    meanwhile()
+    newDoc('circuit', agreed)
+  }
+
+  it('asks nothing about a saved document', () => {
+    startNew()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(s().doc.drawing.type).toBe('circuit')
+  })
+
+  it('asks once about unsaved work, and not again when the type is chosen', () => {
+    rename('A9')
+    startNew()
+    expect(confirm.mock.calls).toEqual([['Discard unsaved changes?']])
+    expect(s().doc.connectors).toEqual([])
+  })
+
+  it('goes no further after a no', () => {
+    rename('A9')
+    const { doc } = s()
+    confirm.mockReturnValue(false)
+    startNew(() => expect.unreachable())
+    expect(s().doc).toBe(doc)
+  })
+
+  it('asks again about an edit that came while the dialog was open, and a no keeps it', () => {
+    confirm.mockReturnValue(false)
+    startNew(() => rename('A9'))
+    expect(confirm.mock.calls).toEqual([['The document has changed in the meantime. Discard unsaved changes?']])
+    expect([s().doc.connectors[0].designator, s().dirty, s().past.length, s().filePath]).toEqual(['A9', true, 1, '/x/m.harness.json'])
+
+    confirm.mockReturnValue(true)
+    startNew(() => rename('A10'))
+    expect(confirm).toHaveBeenCalledTimes(3)
+    expect(s().doc.connectors).toEqual([])
+  })
+
+  it('has nothing to ask when that edit is saved by then', () => {
+    startNew(() => {
+      rename('A9')
+      s().markSaved('/x/m.harness.json')
+    })
+    expect(confirm).not.toHaveBeenCalled()
+    expect(s().doc.connectors).toEqual([])
+  })
+})
+
+describe('exportPdf', () => {
   const api = {
     exportPdf: vi.fn((_: { parts: { html: string; widthMm: number; tileA4?: boolean }[]; defaultPath: string }) =>
       Promise.resolve<string | null>('/x/m.pdf')

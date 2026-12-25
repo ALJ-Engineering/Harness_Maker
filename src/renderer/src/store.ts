@@ -74,6 +74,15 @@ export function shownView(view: PaneView, doc: HarnessDocument): PaneView {
 }
 
 /**
+ * The panes for a document that takes the place of another: a PLC schematic comes
+ * up in the left one; a formboard gets back the canvas that each pane had before.
+ */
+function setPanesFor(state: Pick<HarnessState, 'panes' | 'canvasViews'>, circuit: boolean): void {
+  if (circuit) state.panes.left = 'circuit'
+  else for (const side of ['left', 'right'] as const) if (state.panes[side] === 'circuit') state.panes[side] = state.canvasViews[side]
+}
+
+/**
  * Which drawing block a pin/clear targets — a pinout table (a connector's OR a free
  * terminal's), the BOM block, the length-tolerance block, or a body's part picture.
  */
@@ -259,6 +268,8 @@ export interface HarnessState {
    * is, or becomes, a PLC schematic comes up as one in the left pane.
    */
   panes: { split: boolean; left: PaneView; right: PaneView }
+  /** The canvas each pane showed last: the next formboard opens in it, also when a PLC schematic is shown now. */
+  canvasViews: { left: CanvasView; right: CanvasView }
   setPaneView: (side: 'left' | 'right', view: PaneView) => void
   setSplit: (split: boolean) => void
 
@@ -1064,7 +1075,12 @@ export const useHarnessStore = create<HarnessState>()(
     // un-dirty and undoing back to it clears the dirty flag.
     savedDoc: initialDoc,
     panes: { split: false, left: 'schematic' as PaneView, right: 'formboard' as PaneView },
-    setPaneView: (side, view) => set((st) => { st.panes[side] = view }),
+    canvasViews: { left: 'schematic' as CanvasView, right: 'formboard' as CanvasView },
+    setPaneView: (side, view) =>
+      set((st) => {
+        st.panes[side] = view
+        if (view !== 'circuit') st.canvasViews[side] = view
+      }),
     setSplit: (split) => set((st) => { st.panes.split = split }),
     gridVisible: true,
     gridMm: 20,
@@ -1093,7 +1109,7 @@ export const useHarnessStore = create<HarnessState>()(
         state.dirty = pinned !== baseline
         state.loadRepairs = load?.repairs ?? []
         state.loadMigrations = [...(load?.migrated ?? []), ...(pinned !== doc ? [SHEET_ORIGIN_PINNED_NOTE] : [])]
-        if (isCircuit(doc)) state.panes.left = 'circuit'
+        setPanesFor(state, isCircuit(doc))
       })
     },
 
@@ -1110,7 +1126,7 @@ export const useHarnessStore = create<HarnessState>()(
         state.savedDoc = fresh
         state.loadRepairs = []
         state.loadMigrations = []
-        if (type === 'circuit') state.panes.left = 'circuit'
+        setPanesFor(state, type === 'circuit')
       })
     },
 
@@ -1169,6 +1185,8 @@ export const useHarnessStore = create<HarnessState>()(
         return false
       }
       const now = get().doc
+      // To another type and back is no switch: the panes stay as they were.
+      if (isCircuit(now) === isCircuit(doc)) set({ panes })
       if (now === doc) set({ past, future, dirty })
       else set({ past: [...past, doc].slice(-HISTORY_LIMIT), future: [], dirty: now !== get().savedDoc })
       return true

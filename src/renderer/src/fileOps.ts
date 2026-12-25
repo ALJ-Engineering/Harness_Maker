@@ -132,9 +132,17 @@ export function useFileOps(): {
   openStartup: () => Promise<void>
   save: () => Promise<void>
   saveAs: () => Promise<void>
-  /** Asks about unsaved changes; true when the open document may go. */
-  confirmDiscard: () => boolean
-  newDoc: (type: DrawingType) => void
+  /**
+   * Asks about unsaved changes. The document that may go, or null when it must
+   * stay. Nothing is asked about `agreed`: a document that may go already.
+   */
+  confirmDiscard: (agreed?: HarnessDocument) => HarnessDocument | null
+  /**
+   * An empty document in place of `agreed` (from `confirmDiscard`). An edit that
+   * came after that answer, from an agent for example, is asked about first; a no
+   * keeps the document.
+   */
+  newDoc: (type: DrawingType, agreed: HarnessDocument) => void
   exportPdf: (images?: PartImages, opts?: ExportOptions) => Promise<void>
   exportBom: () => Promise<void>
 } {
@@ -159,10 +167,11 @@ export function useFileOps(): {
     noteRecent(written)
   }, [saveAs])
 
-  const confirmDiscard = useCallback(
-    () => !useHarnessStore.getState().dirty || window.confirm('Discard unsaved changes?'),
-    []
-  )
+  const confirmDiscard = useCallback((agreed?: HarnessDocument) => {
+    const { doc, dirty } = useHarnessStore.getState()
+    const question = `${agreed ? 'The document has changed in the meantime. ' : ''}Discard unsaved changes?`
+    return doc === agreed || !dirty || window.confirm(question) ? doc : null
+  }, [])
 
   const open = useCallback(async () => {
     if (!confirmDiscard()) return
@@ -187,7 +196,9 @@ export function useFileOps(): {
   }, [])
 
   // File ▸ New: `confirmDiscard`, then the shell asks for the type (`NewDialog`), then this.
-  const newDoc = useCallback((type: DrawingType) => useHarnessStore.getState().newDocument(type), [])
+  const newDoc = useCallback((type: DrawingType, agreed: HarnessDocument) => {
+    if (confirmDiscard(agreed)) useHarnessStore.getState().newDocument(type)
+  }, [confirmDiscard])
 
   const exportPdf = useCallback(async (images: PartImages = {}, opts: ExportOptions = {}) => {
     const { doc, filePath } = useHarnessStore.getState()

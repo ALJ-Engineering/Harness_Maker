@@ -2867,7 +2867,12 @@ describe('the view of a PLC schematic', () => {
   /** What the left pane shows. */
   const left = (): string => shownView(s().panes.left, s().doc)
 
-  beforeEach(() => useHarnessStore.setState({ panes: panes('schematic') }))
+  beforeEach(() => {
+    s().newDocument()
+    s().setSplit(false)
+    s().setPaneView('left', 'schematic')
+    s().setPaneView('right', 'formboard')
+  })
 
   it('is shown only while the document is one', () => {
     const { doc } = circuitFixture()
@@ -2916,6 +2921,63 @@ describe('the view of a PLC schematic', () => {
     s().undo()
     expect(left()).toBe('formboard')
     s().redo()
+    expect(left()).toBe('circuit')
+  })
+
+  it('gives its place back to the view before it when a formboard is opened or created', () => {
+    const plc = (): void => open(circuitFixture().doc)
+    const next: Record<string, () => void> = { open: () => open(formboard()), new: () => s().newDocument('formboard') }
+    for (const [how, formboardNext] of Object.entries(next))
+      for (const view of ['schematic', 'formboard'] as const) {
+        s().newDocument()
+        s().setPaneView('left', view)
+        // From one PLC schematic to another it is still the view of the last formboard.
+        for (const before of [plc, () => (plc(), s().newDocument('circuit')), () => switchTo('circuit')]) {
+          before()
+          expect(left()).toBe('circuit')
+          formboardNext()
+          expect([how, s().panes]).toEqual([how, panes(view)])
+        }
+      }
+  })
+
+  it('leaves a view that was chosen by hand meanwhile', () => {
+    s().setPaneView('left', 'schematic')
+    open(circuitFixture().doc)
+    s().setPaneView('left', 'formboard')
+    open(formboard())
+    expect(s().panes).toEqual(panes('formboard'))
+  })
+
+  it('gives its place back in the right pane too, where only the user puts it', () => {
+    open(circuitFixture().doc)
+    s().setPaneView('right', 'schematic')
+    s().setPaneView('right', 'circuit')
+    open(formboard())
+    expect(s().panes).toEqual({ ...panes('schematic'), right: 'schematic' })
+    s().setPaneView('right', 'formboard')
+  })
+
+  it('takes no place in a batch that ends with the type it began with', () => {
+    open(formboard())
+    s().batchEdit(() => (switchTo('circuit'), switchTo('formboard'), true))
+    expect(s().panes).toEqual(panes('schematic'))
+
+    switchTo('circuit')
+    s().setPaneView('left', 'schematic')
+    s().batchEdit(() => (switchTo('formboard'), switchTo('circuit'), true))
+    expect(s().panes).toEqual(panes('schematic'))
+
+    switchTo('formboard')
+    s().batchEdit(() => (switchTo('circuit'), true))
+    expect(left()).toBe('circuit')
+  })
+
+  it('comes back when the switch away from it is undone', () => {
+    open(circuitFixture().doc)
+    switchTo('formboard')
+    expect(left()).toBe('formboard')
+    s().undo()
     expect(left()).toBe('circuit')
   })
 

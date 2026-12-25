@@ -267,8 +267,9 @@ export function AppShell(): React.JSX.Element {
   // "Tile on A4" in the export dialog — remembered for the session, so it stays ticked between prints.
   const [tileA4, setTileA4] = useState(false)
   const [libraryDlg, setLibraryDlg] = useState<LibraryDlgState>(null)
-  const [newDlg, setNewDlg] = useState(false)
-  const closeNewDlg = useCallback(() => setNewDlg(false), [])
+  // The document that File ▸ New may discard; its dialog is open while there is one.
+  const [newFor, setNewFor] = useState<HarnessDocument | null>(null)
+  const closeNewDlg = useCallback(() => setNewFor(null), [])
   // Built only while the dialog is open — building the drawing set is not free
   // on a large harness. Always the document's own sheet: there is no per-export
   // paper choice any more (the sheet is fixed on the formboard).
@@ -409,9 +410,7 @@ export function AppShell(): React.JSX.Element {
       if (action === 'open') open()
       else if (action === 'save') save()
       else if (action === 'saveAs') saveAs()
-      else if (action === 'new') {
-        if (confirmDiscard()) setNewDlg(true)
-      }
+      else if (action === 'new') setNewFor(confirmDiscard())
       else if (action === 'undo') undo()
       else if (action === 'redo') redo()
       else if (action === 'exportDrawingSet') setExportDlg(true)
@@ -643,12 +642,12 @@ export function AppShell(): React.JSX.Element {
           }}
         />
       )}
-      {newDlg && (
+      {newFor && (
         <NewDialog
           onClose={closeNewDlg}
           onChoose={(type) => {
             closeNewDlg()
-            newDoc(type)
+            newDoc(type, newFor)
           }}
         />
       )}
