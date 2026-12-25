@@ -68,7 +68,10 @@ export async function runHeadlessExport(
   const logo = libDir ? await logoDataUrl(libDir) : null
   if (libDir && circuit) {
     // A schematic shows no part pictures, but takes its symbols from the records.
-    catalog = new LibraryCatalog((await listParts(libDir)).parts)
+    const { parts, errors } = await listParts(libDir)
+    catalog = new LibraryCatalog(parts)
+    // Without these an unreadable record would only be reported as a missing one.
+    warnings.push(...errors.map(({ file, error }) => `parts library: cannot read ${file}: ${error}`))
   } else if (libDir) {
     const imageDir = join(libDir, LIBRARY_SUBDIRS.images)
     const planned = await libraryPictures(libDir, doc)

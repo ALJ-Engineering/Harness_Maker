@@ -78,6 +78,24 @@ describe('the headless export of a PLC schematic', () => {
     expect(warnings.join()).not.toContain('picture')
   })
 
+  it('names each record file it cannot read, before what follows from it', async () => {
+    const { doc, parts } = generatedFixture()
+    await addParts(parts)
+    await writeFile(join(library, 'parts', 'EX-CONTACTOR.json'), '{ "partNumber": ')
+    await writeFile(join(library, 'parts', 'EX-OTHER.json'), '{}')
+    const { warnings } = await run(doc)
+    expect(warnings[0]).toMatch(/^parts library: cannot read EX-CONTACTOR\.json: .+/)
+    expect(warnings[1]).toMatch(/^parts library: cannot read EX-OTHER\.json: .+/)
+    expect(warnings.filter((w) => w.startsWith('parts library:'))).toHaveLength(2)
+    expect(warnings.at(-1)).toBe('No symbol for: EX-CONTACTOR')
+  })
+
+  it('names a library folder that is not there', async () => {
+    const { warnings } = await run(generatedFixture().doc, { library: join(dir, 'libary') })
+    expect(warnings[0]).toMatch(/^parts library: cannot read .+: ENOENT/)
+    expect(warnings[0]).toContain(join(dir, 'libary', 'parts'))
+  })
+
   it('loads no part pictures', async () => {
     const { doc, parts } = generatedFixture()
     await addParts(parts)
@@ -117,6 +135,13 @@ describe('the headless export of a formboard', () => {
     expect(warnings[0]).toBe('no parts library: exported without part pictures, face views or logo')
     expect(warnings.some((w) => w.includes(' overlaps '))).toBe(true)
     expect(printed()[0].html.split('class="page"')).toHaveLength(2)
+  })
+
+  it('says nothing of a record file it cannot read', async () => {
+    const doc = demoDocument()
+    const before = (await run(doc)).warnings
+    await writeFile(join(library, 'parts', 'EX-CONTACTOR.json'), '{')
+    expect((await run(doc)).warnings).toEqual(before)
   })
 
   it('is tiled on A4 when its sheet is the 297 mm roll', async () => {
