@@ -11,6 +11,8 @@ import { wireRef, type Note, type Whole } from './whole'
 
 /** From a wire to its own label. */
 const GAP = 0.3
+/** From a label to a symbol, where its wire has the room. In the first channel beside a symbol it has not. */
+const CLEAR = 0.4
 
 /** A straight piece of a wire with nothing but this wire on it, inside the longer piece it belongs to. */
 interface Run {
@@ -59,6 +61,8 @@ interface LabelSpot {
   at: number
   side: 0 | 1
   lines: string[]
+  /** What it has to keep from symbols, if more than any text. */
+  clear?: number
 }
 
 /** Middles from the middle of a range outwards: every 2.5 mm, then those in between. */
@@ -74,15 +78,16 @@ function* middles(lo: number, hi: number): Generator<number> {
 }
 
 /**
- * Where a wire's text could go, best first: in one line beside its longest run,
- * then beside a run it shares part of, then wrapped, then longer than the run.
+ * Where a wire's text could go, best first: in one line beside its longest run
+ * and well clear of symbols, then close to one or beside a run it shares part of,
+ * then wrapped, then longer than the run.
  */
 function* labelSpots(runs: Run[], text: string): Generator<LabelSpot> {
-  const beside = function* (run: Run, lines: string[], lo: number, hi: number): Generator<LabelSpot> {
-    for (const at of middles(lo, hi)) for (const side of [0, 1] as const) yield { run, at, side, lines }
+  const beside = function* (run: Run, lines: string[], lo: number, hi: number, clear?: number): Generator<LabelSpot> {
+    for (const at of middles(lo, hi)) for (const side of [0, 1] as const) yield { run, at, side, lines, clear }
   }
   const long = widthMm(text, WIRE_SIZE)
-  for (const run of runs) yield* beside(run, [text], run.own[0] + long / 2, run.own[1] - long / 2)
+  for (const run of runs) yield* beside(run, [text], run.own[0] + long / 2, run.own[1] - long / 2, CLEAR)
   for (const max of [Infinity, 34, 24, 16, 12, 8]) {
     if (max !== Infinity && long <= max) continue
     const lines = wrap(text, WIRE_SIZE, max)
@@ -164,12 +169,12 @@ export class LabelWriter {
   /** Two texts across the wire from each other. */
   private pair(wire: Wire, text: string, core: string, runs: Run[]): boolean {
     const of = `wire:${wire.id}`
-    for (const { run, at, side, lines } of labelSpots(runs, text)) {
+    for (const { run, at, side, lines, clear } of labelSpots(runs, text)) {
       if (lines.length > 1) return false
       const first = besideRun(run, at, side, lines, of)
-      if (!this.scene.freeAll(first)) continue
+      if (!this.scene.freeAll(first, clear)) continue
       const second = besideRun(run, at, side === 0 ? 1 : 0, [core], of)
-      if (!this.scene.freeAll(second)) continue
+      if (!this.scene.freeAll(second, clear)) continue
       this.scene.addTexts([...first, ...second])
       return true
     }
@@ -185,7 +190,7 @@ export class LabelWriter {
         first ??= spot
         if (other && spot.side === besides) continue
         const lines = besideRun(spot.run, spot.at, spot.side, spot.lines, of)
-        if (!this.scene.freeAll(lines)) continue
+        if (!this.scene.freeAll(lines, spot.clear)) continue
         this.scene.addTexts(lines)
         return spot.side
       }

@@ -170,6 +170,20 @@ function collisions(sheet: SheetLayout): string[] {
   return out
 }
 
+/** Every label beside a whole wire with a symbol closer than this above or below its letters. */
+function tight(sheet: SheetLayout, mm: number): string[] {
+  const whole = new Set(sheet.wires.filter((w) => w.part === 'whole').map((w) => `wire:${w.wireId}`))
+  return sheet.texts
+    .filter((t) => whole.has(t.of))
+    .flatMap((t) => {
+      const { x, y, w, h } = t.box
+      const room = t.rotated ? { x: x - mm, y, w: w + 2 * mm, h } : { x, y: y - mm, w, h: h + 2 * mm }
+      return sheet.units
+        .filter(({ rect }) => rect && overlap(room, rect))
+        .map(({ unit }) => `${t.text} (${t.of}) at ${unit.designator}.${unit.key}`)
+    })
+}
+
 /**
  * The places where the drawing shows a join: a rail, or a point three or more
  * lines leave. Two wires that touch there must have a terminal in common.
@@ -398,6 +412,12 @@ describe('layoutCircuit on the generated fixture', () => {
   it('overlaps nothing and has room for everything', () => {
     expect(result.sheets.flatMap(collisions)).toEqual([])
     expect(crowded(result)).toEqual([])
+  })
+
+  it('writes no label close along the edge of a symbol', () => {
+    expect(result.sheets.flatMap((s) => tight(s, 0.4))).toEqual([])
+    const { doc: bare } = generated()
+    expect(layoutCircuit(bare).sheets.flatMap((s) => tight(s, 0.4))).toEqual([])
   })
 
   it('puts dots on the joins and nowhere else', () => {

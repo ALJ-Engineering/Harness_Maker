@@ -116,20 +116,23 @@ export class Scene {
     this.texts.push(...texts)
   }
 
-  /** True if a text of `of` may be here. It keeps further from lines beside it than from those at its ends. */
-  free(box: Rect, of: string, rotated: boolean): boolean {
+  /**
+   * True if a text of `of` may be here, `toSymbols` mm from any symbol. It keeps
+   * further from lines beside it than from those at its ends.
+   */
+  free(box: Rect, of: string, rotated: boolean, toSymbols = 0.1): boolean {
     const [gapX, gapY] = rotated ? [0.8, 0.08] : [0.08, 0.8]
     return (
       within(box, DRAWING) &&
-      !this.symbols.some((s) => s.of !== of && near(box, s.area, 0.1)) &&
+      !this.symbols.some((s) => s.of !== of && near(box, s.area, toSymbols)) &&
       !this.texts.some((t) => near(box, t.box, 0.15)) &&
       ![...this.kept.values()].some((r) => near(box, r, 0.15)) &&
       !this.lines.some((l) => (l.of === of ? near(box, l.rect, 0.15) : near(box, l.rect, gapX, gapY)))
     )
   }
 
-  freeAll(texts: PlacedText[]): boolean {
-    return texts.every((t) => this.free(t.box, t.of, t.rotated))
+  freeAll(texts: PlacedText[], toSymbols?: number): boolean {
+    return texts.every((t) => this.free(t.box, t.of, t.rotated, toSymbols))
   }
 
   /**
