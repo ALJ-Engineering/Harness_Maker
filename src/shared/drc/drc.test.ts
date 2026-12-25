@@ -5,7 +5,7 @@ import { StubCatalog } from '../parts/catalog'
 import { parseDocumentWithNotes } from '../model/serialize'
 import { produce } from 'immer'
 import { applyRescaleSegment } from '../model/rescale'
-import type { HarnessDocument } from '../model/schema'
+import type { HarnessDocument, Wire } from '../model/schema'
 import { circuitFixture } from '../circuit/fixture'
 import { drawingFindings } from '../print/drawingFindings'
 
@@ -635,10 +635,34 @@ describe('the two drawing types', () => {
         const all = list.split(' ')
         return `warning populated-without-pin: ${name}: ${all.length} terminals without a pin part (${all.join(', ')}) [connector conn-${name}]`
       }),
-      ...splices,
       ...nets,
       'error circuit-wire-not-drawn: No sheets yet. Press Generate in Document Properties, or run the circuit-generate operation. []'
     ])
+  })
+
+  it('needs one wire at a splice of a rail and two at a loose one, and names them as the sheets do', () => {
+    const splice = (doc: HarnessDocument): string[] =>
+      runDrc(doc).filter((f) => f.ruleId === 'splice-degree').map((f) => `${f.message} [${f.refs.map((r) => r.id).join()}]`)
+    const doc = document('circuit')
+    // XL1 is on the rail L1 and has one wire.
+    expect(splice(doc)).toEqual([])
+
+    const noWire = structuredClone(doc)
+    const xl1 = (w: Wire): boolean => w.ends.some((e) => e.type === 'splice' && e.spliceId === 'splice-XL1')
+    noWire.wires = noWire.wires.filter((w) => !xl1(w))
+    expect(splice(noWire)).toEqual(['Splice XL1 of rail L1 has no wire to anything else [splice-XL1]'])
+    noWire.circuit!.rails.find((r) => r.name === 'L1')!.name = ' '
+    expect(splice(noWire)).toEqual(['Splice XL1 of a rail has no wire to anything else [splice-XL1]'])
+    // A wire from it to itself brings the rail nothing.
+    const loop = structuredClone(doc)
+    loop.wires.find(xl1)!.ends = [{ type: 'splice', spliceId: 'splice-XL1' }, { type: 'splice', spliceId: 'splice-XL1' }]
+    expect(splice(loop)).toEqual(['Splice XL1 of rail L1 has no wire to anything else [splice-XL1]'])
+
+    const loose = structuredClone(doc)
+    loose.circuit!.rails = loose.circuit!.rails.filter((r) => r.name !== 'L1')
+    expect(splice(loose)).toEqual(['Splice XL1 is in no rail and has 1 wire, it needs two [splice-XL1]'])
+    loose.wires = loose.wires.filter((w) => !xl1(w))
+    expect(splice(loose)).toEqual(['Splice XL1 is in no rail and has no wire, it needs two [splice-XL1]'])
   })
 
   it('lists the populated terminals without a wire, in natural order, and no empty ones', () => {

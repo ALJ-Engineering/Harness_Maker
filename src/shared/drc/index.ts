@@ -4,7 +4,7 @@ import { isCircuit } from '../model/circuitLayout'
 import { isValidLengthMm, wireLength, segmentLengthBroken, segmentLengthMm } from '../model/geometry'
 import { computeNets } from '../model/nets'
 import { isSpanContiguous } from '../model/treatments'
-import { branchDegree, isSelfLoopSegment, spliceDegree } from '../model/topology'
+import { branchDegree, isSelfLoopSegment, spliceDegree, spliceWires } from '../model/topology'
 import { sortedCavities } from '../model/anchors'
 import { endpointBodyId } from '../model/endpoints'
 import type { EntityRef, Finding } from './types'
@@ -130,6 +130,23 @@ function ruleSpliceDegree(doc: HarnessDocument): Finding[] {
     }
   }
   return findings
+}
+
+/** The same in a PLC schematic: a rail goes on through the sheets, so one wire is enough at each of its splices. */
+function ruleRailSpliceDegree(doc: HarnessDocument): Finding[] {
+  const rails = doc.circuit?.rails ?? []
+  return doc.splices.flatMap((splice): Finding[] => {
+    const say = (message: string): Finding[] => [
+      { ruleId: 'splice-degree', severity: 'error', message: `Splice ${splice.designator} ${message}`, refs: [{ kind: 'splice', id: splice.id }] }
+    ]
+    const wires = spliceWires(doc, splice.id)
+    const rail = rails.find((r) => r.spliceIds.includes(splice.id))
+    if (rail) {
+      const toOthers = wires.some((w) => w.ends.some((e) => e.type !== 'splice' || e.spliceId !== splice.id))
+      return toOthers ? [] : say(`of ${rail.name.trim() ? `rail ${rail.name.trim()}` : 'a rail'} has no wire to anything else`)
+    }
+    return wires.length > 1 ? [] : say(`is in no rail and has ${wires.length ? '1 wire' : 'no wire'}, it needs two`)
+  })
 }
 
 function ruleBranchPointDegree(doc: HarnessDocument): Finding[] {
@@ -739,10 +756,11 @@ const STRUCTURAL_RULES: RuleFn[] = [
   ruleDuplicateDesignator
 ]
 
-/** Those about the layout of the formboard, and those that a PLC schematic has per device. */
+/** Those about the layout of the formboard, and those that a PLC schematic has another form of. */
 const FORMBOARD_RULES: RuleFn[] = [
   ruleUnconnectedPopulatedCavity,
   rulePopulatedWithoutPin,
+  ruleSpliceDegree,
   ruleBranchPointDegree,
   ruleSegmentLengthOffScale,
   ruleUnroutedWire
@@ -751,6 +769,7 @@ const FORMBOARD_RULES: RuleFn[] = [
 const CIRCUIT_RULES: RuleFn[] = [
   ruleOpenTerminals,
   ruleTerminalsWithoutPin,
+  ruleRailSpliceDegree,
   ...STRUCTURAL_RULES.filter((rule) => !FORMBOARD_RULES.includes(rule))
 ]
 
