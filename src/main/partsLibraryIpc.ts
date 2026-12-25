@@ -10,6 +10,7 @@ import {
   removeDatasheet,
   writePart
 } from './partsLibrary'
+import { libraryDirExists } from '../cli/libraryDir'
 import type { LibraryPart } from '../shared/parts/librarySchema'
 
 /**
@@ -55,9 +56,10 @@ export function registerPartsLibraryHandlers(): void {
 
   ipcMain.handle('library:list', async () => {
     const dir = await libDir()
-    if (!dir) return { parts: [], datasheets: [], errors: [] }
+    if (!dir) return { parts: [], datasheets: [], errors: [], dirExists: false }
     const l = await listParts(dir)
-    return { parts: l.parts, datasheets: [...l.datasheets], errors: l.errors }
+    const dirExists = await libraryDirExists(dir)
+    return { parts: l.parts, datasheets: [...l.datasheets], errors: l.errors, dirExists }
   })
 
   ipcMain.handle('library:writePart', async (_e, part: LibraryPart) => {

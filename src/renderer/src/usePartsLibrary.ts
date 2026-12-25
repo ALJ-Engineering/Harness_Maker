@@ -40,7 +40,7 @@ export interface PartsLibrary {
  */
 export function usePartsLibrary(): PartsLibrary {
   const [dir, setDir] = useState<string | null>(null)
-  const [listing, setListing] = useState<Listing>({ parts: [], datasheets: [], errors: [] })
+  const [listing, setListing] = useState<Listing>({ parts: [], datasheets: [], errors: [], dirExists: false })
 
   const refresh = useCallback(async () => {
     setDir(await window.api.libraryGetDir())

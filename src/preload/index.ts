@@ -61,6 +61,8 @@ export interface LibraryListingDto {
   parts: LibraryPart[]
   datasheets: string[]
   errors: { file: string; error: string }[]
+  /** False when the folder that is set is not there (a shared folder that is not mounted). */
+  dirExists: boolean
 }
 
 /**

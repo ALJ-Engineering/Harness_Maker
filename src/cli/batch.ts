@@ -721,12 +721,16 @@ class Batch {
     const ref = parseUnitRef(doc, s)
     if ('error' in ref) return ref
     const has = units.list.filter((u) => u.ownerId === ref.ownerId).map((u) => u.key)
-    // The whole text was tried first, but `A1.1` can be a device and also unit 1 of A1.
-    const other = units.list.find((u) => u.ownerId !== ref.ownerId && unitName(u.designator, u.key) === s)
+    // The whole text was tried first, but `A1.1` can be a device and also unit 1 of A1: one the library
+    // knows, or one that only the layout still has, which `show` prints by that name too.
+    const known = units.list.map((u) => ({ ownerId: u.ownerId, unit: u.key }))
+    const other = [...known, ...(doc.circuit?.placements ?? [])].find(
+      (u) => u.ownerId !== ref.ownerId && unitName(ownerName(doc, u.ownerId) ?? '', u.unit) === s
+    )
     if (ref.unit === undefined && other) {
       // A splice has no longer name to be told apart by.
       const own = has.includes('self') ? '' : `name the device's own units (${this.unitNames(doc, ref.ownerId, has)}), or `
-      return { error: `'${s}' is a body and also a unit of ${other.designator}; ${own}change its designator` }
+      return { error: `'${s}' is a body and also a unit of ${ownerName(doc, other.ownerId)}; ${own}change its designator` }
     }
     return { ...ref, has }
   }

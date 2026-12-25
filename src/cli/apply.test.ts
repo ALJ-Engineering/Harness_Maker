@@ -1103,6 +1103,46 @@ describe('PLC schematic operations', () => {
     expect(await refusal({ op: 'circuit-place', unit: 'K1.coil', sheet: 1, column: 9, row: 0 })).toEqual([
       "'K1.coil' is a body and also a unit of K1; change its designator"
     ])
+    // A1.i3 has no wire, so no place either: only the library knows it.
+    laid((d) => void d.splices.push({ id: 'sp', designator: 'A1.i3', kind: 'clip' }))
+    expect(await refusal({ op: 'circuit-place', unit: 'A1.i3', sheet: 1, column: 9, row: 0 })).toEqual([
+      "'A1.i3' is a body and also a unit of A1; change its designator"
+    ])
+  })
+
+  it('refuses such a name also when only the layout still has the unit', async () => {
+    const error = (own = ''): string[] => [`'A1.i1' is a body and also a unit of A1; ${own}change its designator`]
+    const device = (d: HarnessDocument): void =>
+      void (d.connectors.find((c) => c.designator === 'S1')!.designator = 'A1.i1')
+    const splice = (d: HarnessDocument): void => void d.splices.push({ id: 'sp', designator: 'A1.i1', kind: 'clip' })
+    const plc = join(lib.dir, 'parts', 'EX-PLC.json')
+    const noBlock = JSON.parse(readFileSync(plc, 'utf8'))
+    delete noBlock.connector.circuit
+    const lost: [string, () => void][] = [
+      ['a record without its circuit block', () => writeFileSync(plc, JSON.stringify(noBlock))],
+      ['no record', () => rmSync(plc)]
+    ]
+    for (const [name, lose] of lost) {
+      lose()
+      lib = await openLibrary(lib.dir)
+      laid(device)
+      const before = await shown()
+      expect(Object.keys(cellsOf(before)), name).toEqual(expect.arrayContaining(['A1.i1', 'A1.i1.b']))
+      const own = "name the device's own units (A1.i1.b), or "
+      expect(await refusal({ op: 'circuit-unplace', unit: 'A1.i1' }), name).toEqual(error(own))
+      expect(await refusal({ op: 'circuit-place', unit: 'A1.i1', sheet: 1, column: 9, row: 0 }), name).toEqual(error(own))
+      expect(summaryOf(await edit([{ op: 'circuit-unplace', unit: 'A1.i1.b' }])), name).toEqual(['Unplaced A1.i1.b.'])
+      expect(cellsOf(await shown()), name).toHaveProperty(['A1.i1'])
+      // With A1 off the layout nothing else has the name.
+      const free = [{ op: 'circuit-unplace', unit: 'A1' }, { op: 'circuit-place', unit: 'A1.i1', sheet: 5, column: 0, row: 0 }]
+      expect(summaryOf(await edit(free as Op[])), name).toEqual([
+        'Unplaced A1.',
+        'Placed A1.i1.b on sheet 5 (new), column 0, row 0.'
+      ])
+
+      laid(splice)
+      expect(await refusal({ op: 'circuit-unplace', unit: 'A1.i1' }), name).toEqual(error())
+    }
   })
 
   it('what an op removes also leaves the rails and the sheets', async () => {

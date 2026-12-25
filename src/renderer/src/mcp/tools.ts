@@ -29,7 +29,7 @@ import type { LibraryContext } from '../../../cli/libraryContext'
  */
 export interface ToolContext {
   /** The parts library, listed fresh (a part an agent just added must resolve); null when no folder is set. */
-  library: () => Promise<LibraryContext | null>
+  library: () => Promise<ListedLibrary | null>
   /** The part pictures the canvas shows, which `check` must plan around too. */
   images: () => PartImages
   /** Formboard mm where `apply_ops` places new bodies — the focused pane's centre. */
@@ -40,9 +40,13 @@ export interface ToolContext {
   save: (path: string, text: string) => Promise<string>
 }
 
+/** What the app listed of the folder that is set, which need not be there. */
+export type ListedLibrary = LibraryContext & { dirExists: boolean }
+
 const S = () => useHarnessStore.getState()
 const refuse = (...errors: string[]): ToolOutcome => ({ ok: false, errors })
 const done = (result: unknown): ToolOutcome => ({ ok: true, result })
+const NO_LIBRARY = 'no parts library folder is set'
 
 const num: Check = (v) => (typeof v === 'number' && Number.isFinite(v) ? null : 'must be a finite number')
 const list: Check = (v) => (Array.isArray(v) ? null : 'must be an array')
@@ -121,19 +125,35 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
   return refuse(`unknown tool '${name}'`)
 }
 
+/**
+ * The library, or why there is none to use. A folder that is not there lists like
+ * an empty one, but for the error of its `parts/` folder: every device would be a
+ * plain box, and stay one when the shared folder is back.
+ */
+async function openLibrary(ctx: ToolContext): Promise<{ lib: LibraryContext } | { lib: null; why: string }> {
+  const lib = await ctx.library()
+  if (!lib) return { lib: null, why: NO_LIBRARY }
+  // Of a record file only the name is given, of the folder its path.
+  const folder = lib.errors.find((e) => /[\\/]/.test(e.file))
+  // One without `parts/` is an empty library, as for the CLI.
+  if (!folder || (lib.dirExists && folder.error.startsWith('ENOENT'))) return { lib }
+  if (lib.dirExists) return { lib: null, why: `cannot open parts library ${lib.dir}: ${folder.error}` }
+  return { lib: null, why: `parts library folder ${lib.dir} does not exist` }
+}
+
 // ── reads ──────────────────────────────────────────────────────────────────
 
 async function getDocument(ctx: ToolContext): Promise<ToolOutcome> {
   // Only a schematic needs the library, which is listed anew on every call.
-  const lib = isCircuit(S().doc) ? await ctx.library() : null
+  const opened = isCircuit(S().doc) ? await openLibrary(ctx) : null
   const { doc, filePath, dirty } = S()
   return done({
     filePath,
     dirty,
     sheet: doc.drawing.sheet,
     titleBlock: doc.drawing.titleBlock ?? {},
-    ...showDocument(doc, lib?.catalog),
-    ...(isCircuit(doc) && !lib ? { notes: [`no parts library folder is set; ${ONE_BOX}`] } : {})
+    ...showDocument(doc, opened?.lib?.catalog),
+    ...(opened && !opened.lib ? { notes: [`${opened.why}; ${ONE_BOX}`] } : {})
   })
 }
 
@@ -172,13 +192,13 @@ function getLayout(): ToolOutcome {
 }
 
 async function check(ctx: ToolContext): Promise<ToolOutcome> {
-  const lib = await ctx.library()
+  const opened = await openLibrary(ctx)
   const { doc, loadRepairs, loadMigrations } = S()
   return done({
-    ...checkDocument(doc, lib, ctx.images()),
+    ...checkDocument(doc, opened.lib, ctx.images()),
     repairs: loadRepairs.map((r) => r.message),
     migrated: loadMigrations,
-    notes: lib ? [] : ['no parts library folder is set; incomplete parts were not computed']
+    notes: opened.lib ? [] : [`${opened.why}; incomplete parts were not computed`]
   })
 }
 
@@ -211,8 +231,12 @@ function edit(body: () => string[] | { summary: string[] }): ToolOutcome {
 async function applyOps(raw: unknown, ctx: ToolContext): Promise<ToolOutcome> {
   const ops = parseOps(raw)
   if ('error' in ops) return refuse(ops.error)
-  const lib = await ctx.library()
-  if (!lib) return refuse('no parts library folder is set — the user chooses one in Settings ▸ Parts library folder…')
+  const opened = await openLibrary(ctx)
+  if (!opened.lib)
+    return refuse(
+      opened.why === NO_LIBRARY ? `${NO_LIBRARY} — the user chooses one in Settings ▸ Parts library folder…` : opened.why
+    )
+  const { lib } = opened
   const placeAt = ctx.placeAt()
   return edit(() => {
     const run = runOps(ops, lib, { placeAt })
