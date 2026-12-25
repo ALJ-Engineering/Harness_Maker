@@ -107,7 +107,7 @@ describe('cable block (library 1.1.0)', () => {
   const withCable = (cable: unknown): string => JSON.stringify({ ...can, cable })
   const core: LibraryCableCore = { name: '1', color: 'BK', gauge: { value: 1, unit: 'mm2' } }
 
-  it('is library 1.2.0', () => {
+  it('is library 1.4.0', () => {
     expect(LIBRARY_VERSION).toBe('1.4.0')
     expect(JSON.parse(serializeLibraryPart(can)).libraryVersion).toBe('1.4.0')
   })

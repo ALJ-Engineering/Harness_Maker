@@ -56,6 +56,22 @@ describe('reconcileDocument — clean documents', () => {
     expect(out.doc.circuit).toBe(circuit)
   })
 
+  it('keeps the circuit layout of a document that is repaired elsewhere', () => {
+    const d = routed()
+    d.connectors = [{ id: 'c1', designator: 'EX-K1', cavities: [] }]
+    d.splices = [{ id: 's1', designator: 'SP1', kind: 'butt' }]
+    d.circuit = {
+      rails: [{ id: 'r1', name: '+24 V', side: 'top', spliceIds: ['s1'] }],
+      sheets: [{ id: 'sh1' }, { id: 'sh2', title: 'Outputs' }],
+      placements: [{ ownerId: 'c1', unit: 'coil', sheetId: 'sh1', column: 0, row: 0 }]
+    }
+    d.wireRoutes.push({ wireId: 'ghost', path: ['seg1'] })
+    const before = structuredClone(d.circuit)
+    const out = reconcileDocument(d)
+    expect(out.repairs.map((r) => r.kind)).toEqual(['orphaned-route'])
+    expect(out.doc.circuit).toEqual(before)
+  })
+
   it('reports no repairs for the demo document', () => {
     const out = reconcileDocument(demoDocument())
     expect(out.repairs).toEqual([])

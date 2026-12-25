@@ -132,7 +132,22 @@ describe('cleanCircuitLayout', () => {
       })
     )
     expect(out.circuit!.rails).toEqual([])
-    expect(out.dropped).toBeGreaterThan(0)
+    expect(out.dropped).toBe(2)
+  })
+
+  it('keeps the first of two rails with one id, and leaves the splices of the other free', () => {
+    const out = clean(
+      layout({
+        rails: [
+          { id: 'r1', name: 'A', side: 'top', spliceIds: ['s1'] },
+          { id: 'r1', name: 'B', side: 'bottom', spliceIds: ['s2'] }
+        ],
+        placements: [place({ ownerId: 's2', unit: 'self' })]
+      })
+    )
+    expect(out.circuit!.rails).toEqual([{ id: 'r1', name: 'A', side: 'top', spliceIds: ['s1'] }])
+    expect(out.circuit!.placements).toEqual([place({ ownerId: 's2', unit: 'self' })])
+    expect(out.dropped).toBe(1)
   })
 
   it.each([

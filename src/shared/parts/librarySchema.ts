@@ -323,12 +323,8 @@ export function parseLibraryPart(
   if (expectedStem !== undefined && sanitisePartNumber(partNumber) !== expectedStem)
     return { error: `partNumber "${partNumber}" does not match file stem "${expectedStem}"` }
 
-  // The file's own `libraryVersion` field is ignored and overwritten with the
-  // running app's `LIBRARY_VERSION`. 1.1.0 is additive (the optional `cable`
-  // block), as are 1.2.0 (the optional `connector.faceView`), 1.3.0 (the optional `picture`) and 1.4.0
-  // (the optional `connector.circuit`), so no major-version gate is needed yet; add one here (read
-  // `raw.libraryVersion`, refuse or migrate an incompatible major) when the format
-  // first changes incompatibly.
+  // The file's own `libraryVersion` is ignored: every version so far only added
+  // optional blocks. Check it here once the format changes incompatibly.
   const part: LibraryPart = { libraryVersion: LIBRARY_VERSION, partNumber, kind, description: raw.description }
   const manufacturer = optStr(raw.manufacturer)
   const datasheetUrl = optStr(raw.datasheetUrl)

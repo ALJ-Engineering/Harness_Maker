@@ -661,6 +661,17 @@ describe('layoutCircuit on the generated fixture', () => {
     expect(textsOf(outputs, 'unit:conn-K1:coil').sort()).toEqual(['-K1', 'A1', 'A2'])
   })
 
+  it('refers a contact to its coil also when the record lists the contacts first', () => {
+    const parts = structuredClone(circuitFixture().parts)
+    const { units } = parts.find((p) => p.partNumber === 'EX-CONTACTOR')!.connector!.circuit!
+    units.push(...units.splice(0, 1))
+    expect(units.map((u) => u.key)).toEqual(['main', 'aux', 'coil'])
+    const { sheets } = layoutCircuit(doc, new LibraryCatalog(parts))
+    expect(textsOf(sheets[0], 'unit:conn-K1:main')).toContain('3.0')
+    expect(textsOf(sheets[3], 'unit:conn-K1:aux')).toContain('3.0')
+    expect(textsOf(sheets[2], 'unit:conn-K1:coil').sort()).toEqual(['-K1', 'A1', 'A2'])
+  })
+
   it('follows a contact that moves', () => {
     const moved = layoutCircuit(move(doc, catalog, 'K1.aux', [4, 7, 0]), catalog)
     expect(moved.sheets[2].tables[0].rows.map((r) => r.ref)).toEqual(['1.1', '4.7'])
@@ -833,7 +844,10 @@ describe('layoutCircuit on the generated fixture', () => {
     const units = layoutCircuit(opened).sheets.flatMap((s) => s.units.map((u) => u.unit))
     const boxes = units.filter((u) => u.ownerId.startsWith('conn-'))
     expect(new Set(boxes.map((u) => u.symbol))).toEqual(new Set(['box']))
-    expect(boxes).toHaveLength(new Set(boxes.map((u) => u.ownerId)).size)
+    // One for each device that has a place, and none is lost.
+    const placed = new Set(doc.circuit!.placements.map((p) => p.ownerId).filter((id) => id.startsWith('conn-')))
+    expect(placed.size).toBe(8)
+    expect(boxes.map((u) => u.ownerId).sort()).toEqual([...placed].sort())
     expect(planGenerate(opened, resolveUnits(opened))).toEqual({
       error: expect.stringMatching(/^Generate stopped: the library no longer describes /)
     })
