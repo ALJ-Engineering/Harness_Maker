@@ -1,4 +1,4 @@
-import type { DrawingType, HarnessDocument, Id, UnitPlacement } from '../model/schema'
+import type { DrawingType, HarnessDocument, Id, Rail, UnitPlacement } from '../model/schema'
 import { CELL_COLUMNS, CELL_ROWS } from '../model/circuitLayout'
 import { newId } from '../model/ids'
 import type { CircuitUnits, ResolvedUnit } from './units'
@@ -47,9 +47,48 @@ export function planRail(
   r: { name: string; side?: 'top' | 'bottom'; spliceIds: Id[] }
 ): CircuitEdit {
   const name = r.name.trim()
+  return setRail(doc, (doc.circuit?.rails ?? []).findIndex((x) => x.name.trim() === name), { ...r, name })
+}
+
+const RAIL_GONE = { error: 'This rail is no longer there.' }
+
+/** Changes the rail with this id, its name too, and leaves the rest of it as it is. No splices remove it. */
+export function planRailChange(doc: HarnessDocument, id: Id, change: Partial<Omit<Rail, 'id'>>): CircuitEdit {
+  const rails = doc.circuit?.rails ?? []
+  const at = rails.findIndex((r) => r.id === id)
+  if (at < 0) return RAIL_GONE
+  const name = (change.name ?? rails[at].name).trim()
+  if (change.name !== undefined && rails.some((r, i) => i !== at && r.name.trim() === name))
+    return { error: `There is already a rail named ${name}.` }
+  return setRail(doc, at, { ...rails[at], ...change, name })
+}
+
+/** Swaps a rail with the one before (-1) or after (1) it on its side of the sheets. */
+export function planMoveRail(doc: HarnessDocument, id: Id, by: -1 | 1): CircuitEdit {
+  const rails = doc.circuit?.rails ?? []
+  const at = rails.findIndex((r) => r.id === id)
+  if (at < 0) return RAIL_GONE
+  let to = at + by
+  while (rails[to] && rails[to].side !== rails[at].side) to += by
+  if (!rails[to]) return { summary: `Rail ${rails[at].name} is already ${by < 0 ? 'first' : 'last'} on its side.` }
+  return {
+    summary: `Moved rail ${rails[at].name} ${by < 0 ? 'up' : 'down'}.`,
+    apply: (d) => {
+      const list = layoutOf(d).rails
+      ;[list[at], list[to]] = [list[to], list[at]]
+    }
+  }
+}
+
+/** Writes the rail at index `at`, or a new one for -1. `name` is trimmed. */
+function setRail(
+  doc: HarnessDocument,
+  at: number,
+  r: { name: string; side?: 'top' | 'bottom'; spliceIds: Id[] }
+): CircuitEdit {
+  const { name } = r
   if (!name) return { error: 'A rail needs a name.' }
   const rails = doc.circuit?.rails ?? []
-  const at = rails.findIndex((x) => x.name.trim() === name)
 
   const designator = new Map(doc.splices.map((s) => [s.id, s.designator]))
   const seen = new Set<Id>()

@@ -3,14 +3,14 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ViewPicker, type ViewPickerProps } from './ViewPicker'
 
-type Btn = ReactElement<{ 'aria-pressed': boolean; onClick: () => void; children: unknown[] }>
+type Btn = ReactElement<{ 'aria-pressed': boolean; title: string; onClick: () => void; children: unknown[] }>
 
 /** The toggle's buttons, straight from the element tree (the component has no hooks). */
 function buttons(props: ViewPickerProps): Btn[] {
   const root = ViewPicker(props) as ReactElement<{ children: unknown[] }>
   return root.props.children.flat().filter((c): c is Btn => !!c && (c as ReactElement).type === 'button')
 }
-const label = (b: Btn): string => b.props.children.filter((c) => typeof c === 'string').join('')
+const label = (b: Btn): string => renderToStaticMarkup(b).replace(/<[^>]*>/g, '')
 
 describe('ViewPicker', () => {
   it('shows every view as a button, the current one pressed', () => {
@@ -26,6 +26,15 @@ describe('ViewPicker', () => {
     expect(onChange).not.toHaveBeenCalled()
     formboard.props.onClick()
     expect(onChange).toHaveBeenCalledWith('formboard')
+  })
+
+  it('offers the PLC schematic only for a document that is one', () => {
+    const onChange = vi.fn()
+    const b = buttons({ view: 'circuit', onChange, circuit: true })
+    expect(b.map(label)).toEqual(['Schematic', 'Formboard', 'PLC schematic'])
+    expect(b.map((x) => x.props['aria-pressed'])).toEqual([false, false, true])
+    expect(b.map((x) => x.props.title)).toEqual(['Show the schematic', 'Show the formboard', 'Show the PLC schematic'])
+    expect(buttons({ view: 'schematic', onChange }).map(label)).not.toContain('PLC schematic')
   })
 
   it('names the pane only while the canvas is split', () => {

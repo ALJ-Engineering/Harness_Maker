@@ -61,6 +61,13 @@ describe('docStats', () => {
     expect(docStats(doc).sheetLabel).toBe('Plotter 297×1200 L')
   })
 
+  it("gives a PLC schematic its own sheet size, not the formboard's", () => {
+    const doc = demoDocument()
+    doc.drawing.type = 'circuit'
+    doc.drawing.sheet = { paper: 'A0', orientation: 'portrait' }
+    expect(docStats(doc).sheetLabel).toBe('A3 L')
+  })
+
   /**
    * The chip reads "N wires · X mm", and the two numbers come from different
    * places: `wires` counts `doc.wires`, the length sums `computeCutList`, which

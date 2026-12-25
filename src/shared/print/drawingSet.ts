@@ -167,8 +167,7 @@ function formboardDrawing(
   }
 }
 
-function circuitDrawing(doc: HarnessDocument, branding: PrintBranding, catalog?: CircuitCatalog): Drawing {
-  const circuit = layoutCircuit(doc, catalog)
+function circuitDrawing(doc: HarnessDocument, branding: PrintBranding, circuit: CircuitResult): Drawing {
   const empty = circuitEmptyReason(doc)
   return {
     sheet: sheetMm({ paper: 'A3', orientation: 'landscape' }),
@@ -189,34 +188,49 @@ function circuitDrawing(doc: HarnessDocument, branding: PrintBranding, catalog?:
   }
 }
 
+/** The table sections after the drawing, in order. */
+function sectionPlansOf(doc: HarnessDocument, branding: PrintBranding): SectionPlan[] {
+  const tb = doc.drawing.titleBlock
+  const sheet = sheetMm(DOCUMENT_PAGE_SHEET)
+  return [
+    planSection('Bill of Materials', bomPageTable(doc), sheet, tb, branding),
+    planSection('Wiring Table', wiringTable(doc), sheet, tb, branding),
+    planSection('Cutlist', cutlistTable(doc), sheet, tb, branding)
+  ]
+}
+
+const pagesOf = (plans: SectionPlan[]): number => plans.reduce((sum, s) => sum + s.chunks.length, 0)
+
+/** The `pageCount` of the set with this PLC schematic, which its sheets print, without building the set. */
+export function circuitSetPageCount(doc: HarnessDocument, circuit: CircuitResult, branding: PrintBranding): number {
+  return circuitPageCount(circuit) + pagesOf(sectionPlansOf(doc, branding))
+}
+
 /**
  * Builds the complete drawing set: the drawing → Bill of Materials → Wiring
  * Table → Cutlist, with consistent `Page N of M` / `<section> i of k` numbering
  * running across both parts. `drawing.type` decides what the drawing is, here
  * and nowhere else: a PLC schematic takes its symbols from `catalog`, and uses
- * neither `drawingSheet` nor `images`.
+ * neither `drawingSheet` nor `images`. `circuit` is its layout, if that was
+ * already computed.
  */
 export function buildDrawingSet(
   doc: HarnessDocument,
   drawingSheet: SheetMm,
   branding: PrintBranding,
   images: PartImages = {},
-  catalog?: CircuitCatalog
+  catalog?: CircuitCatalog,
+  circuit?: CircuitResult
 ): DrawingSetOutput {
   const tb = doc.drawing.titleBlock
   const docSheet = sheetMm(DOCUMENT_PAGE_SHEET)
 
   const drawing = isCircuit(doc)
-    ? circuitDrawing(doc, branding, catalog)
+    ? circuitDrawing(doc, branding, circuit ?? layoutCircuit(doc, catalog))
     : formboardDrawing(doc, drawingSheet, branding, images)
 
-  const sectionPlans: SectionPlan[] = [
-    planSection('Bill of Materials', bomPageTable(doc), docSheet, tb, branding),
-    planSection('Wiring Table', wiringTable(doc), docSheet, tb, branding),
-    planSection('Cutlist', cutlistTable(doc), docSheet, tb, branding)
-  ]
-
-  const pageCount = drawing.pages + sectionPlans.reduce((sum, s) => sum + s.chunks.length, 0)
+  const sectionPlans = sectionPlansOf(doc, branding)
+  const pageCount = drawing.pages + pagesOf(sectionPlans)
 
   // ── Part 1: the table sections, in order, counting on from the drawing. ──
   const docs: Page[] = []

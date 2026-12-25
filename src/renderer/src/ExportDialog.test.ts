@@ -37,7 +37,7 @@ describe('ExportDialog for a PLC schematic', () => {
     expect(html).toContain('>Drawing: PLC schematic, A3 landscape<')
     expect(html).toContain('4 A3 schematic sheets + 5 A4 document pages = 9 pages')
     expect(buttons(html)).toEqual(['Cancel', 'Export…'])
-    for (const absent of ['modal__warn', 'modal__info', 'modal__scroll', 'disabled', 'Document Properties'])
+    for (const absent of ['modal__warn', 'modal__info', 'modal__scroll', 'export-counts', 'disabled', 'Document Properties'])
       expect(html).not.toContain(absent)
   })
 
@@ -84,6 +84,7 @@ describe('ExportDialog for a PLC schematic', () => {
     expect(buttons(having({ notDrawn: ['A1:Q1 – K1:A1 (why)'] }))).toEqual(['Go back', 'Export anyway…'])
     expect(buttons(having({ warnings: ['K1.coil has wires'] }))).toEqual(['Go back', 'Export anyway…'])
     const quiet = having({ missingSymbols: ['EX-LAMP'] })
+    expect(quiet).toContain('>1 part without a symbol<')
     expect(quiet).toContain('No symbol for: EX-LAMP')
     expect(buttons(quiet)).toEqual(['Cancel', 'Export…'])
   })
@@ -93,6 +94,8 @@ describe('ExportDialog for a PLC schematic', () => {
     const [before, rest] = html.split('<div class="modal__scroll"')
     const [lists, after] = rest.split('<div class="modal__actions">')
     expect(before).not.toContain('modal__warn')
+    // Said above the scroll area: a long list alone does not show that more follows.
+    expect(before).toMatch(/data-testid="export-counts">\d+ wires not drawn, \d+ warnings, 8 parts without a symbol</)
     for (const text of ['Not drawn: ', 'warnings<', 'No symbol for: ']) expect(lists).toContain(text)
     expect(after).not.toContain('modal__warn')
   })

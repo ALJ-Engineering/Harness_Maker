@@ -9,7 +9,7 @@ import type { PaneView } from '../store'
  * SEGMENTS it is routed over. So a selected wire lights its route's segments on
  * the formboard, and a selected segment lights every wire routed through it in
  * the schematic. These are highlights, never selection: the inspector keeps
- * showing what was actually clicked.
+ * showing what was actually clicked. A PLC schematic highlights nothing.
  */
 export function crossViewIds(
   doc: HarnessDocument,
@@ -17,7 +17,7 @@ export function crossViewIds(
   view: PaneView
 ): Set<string> {
   const out = new Set<string>()
-  if (selected.size === 0) return out
+  if (selected.size === 0 || view === 'circuit') return out
   for (const r of doc.wireRoutes) {
     if (view === 'formboard') {
       if (selected.has(r.wireId)) for (const sid of r.path) out.add(sid)

@@ -3,7 +3,16 @@ import type { HarnessDocument } from '../model/schema'
 import { pruneCircuitLayout } from '../model/circuitLayout'
 import { serializeDocument } from '../model/serialize'
 import { circuitFixture } from './fixture'
-import { planDrawingType, planPlace, planRail, planSheet, planUnplace, type CircuitEdit } from './edit'
+import {
+  planDrawingType,
+  planMoveRail,
+  planPlace,
+  planRail,
+  planRailChange,
+  planSheet,
+  planUnplace,
+  type CircuitEdit
+} from './edit'
 import { resolveUnits } from './units'
 
 function run(doc: HarnessDocument, edit: CircuitEdit): HarnessDocument {
@@ -106,6 +115,65 @@ describe('planRail', () => {
     expect(rail('N', [])).toBe('There is no rail named N (rails: L1, L2, L3, +24 V, PE, 0 V).')
     delete doc.circuit
     expect(rail('N', [])).toBe('There is no rail named N (rails: none).')
+  })
+})
+
+describe('planRailChange', () => {
+  const rails = (doc: HarnessDocument) => doc.circuit!.rails.map((r) => [r.name, r.side, r.spliceIds])
+  const change = (id: string, c: Parameters<typeof planRailChange>[2]): CircuitEdit =>
+    planRailChange(circuitFixture().doc, id, c)
+
+  it('renames a rail in place, and keeps the rest of it', () => {
+    const next = run(circuitFixture().doc, change('rail-4', { name: ' 24 V DC ' }))
+    expect(rails(next)[3]).toEqual(['24 V DC', 'top', ['splice-XP1', 'splice-XP2']])
+    expect(next.circuit!.rails[3].id).toBe('rail-4')
+  })
+
+  it('changes the side or the splices alone', () => {
+    const doc = circuitFixture().doc
+    expect(rails(run(doc, change('rail-4', { side: 'bottom' })))[3]).toEqual(['+24 V', 'bottom', ['splice-XP1', 'splice-XP2']])
+    expect(rails(run(doc, change('rail-4', { spliceIds: ['splice-XP2'] })))[3]).toEqual(['+24 V', 'top', ['splice-XP2']])
+  })
+
+  it('has nothing to do for what is already so', () => {
+    unchanged(change('rail-4', { name: '+24 V', side: 'top' }))
+  })
+
+  it('refuses a name in use, a blank one, a splice of another rail and an unknown rail', () => {
+    expect(errorOf(change('rail-4', { name: 'PE' }))).toBe('There is already a rail named PE.')
+    expect(errorOf(change('rail-4', { name: ' ' }))).toBe('A rail needs a name.')
+    expect(errorOf(change('rail-4', { spliceIds: ['splice-XM1'] }))).toBe(
+      'XM1 is already in rail 0 V. Take it out of that rail first.'
+    )
+    expect(errorOf(change('nope', { name: 'N' }))).toBe('This rail is no longer there.')
+  })
+
+  it('changes the rail it is given when another one in the file has the same name', () => {
+    const doc = circuitFixture().doc
+    doc.circuit!.rails[4].name = '+24 V'
+    expect(rails(run(doc, planRailChange(doc, 'rail-5', { side: 'top' })))[4]).toEqual(['+24 V', 'top', ['splice-XPE']])
+  })
+})
+
+describe('planMoveRail', () => {
+  const names = (doc: HarnessDocument): string[] => doc.circuit!.rails.map((r) => r.name)
+
+  it('swaps a rail with the next one on its side, and skips those of the other', () => {
+    const doc = circuitFixture().doc
+    expect(names(run(doc, planMoveRail(doc, 'rail-2', -1)))).toEqual(['L2', 'L1', 'L3', '+24 V', 'PE', '0 V'])
+    doc.circuit!.rails[1].side = 'bottom'
+    expect(names(run(doc, planMoveRail(doc, 'rail-1', 1)))).toEqual(['L3', 'L2', 'L1', '+24 V', 'PE', '0 V'])
+  })
+
+  it('has nothing to do at the end of a side', () => {
+    const doc = circuitFixture().doc
+    unchanged(planMoveRail(doc, 'rail-1', -1))
+    unchanged(planMoveRail(doc, 'rail-4', 1))
+    unchanged(planMoveRail(doc, 'rail-5', -1))
+  })
+
+  it('refuses a rail that is not there', () => {
+    expect(errorOf(planMoveRail(circuitFixture().doc, 'nope', 1))).toBe('This rail is no longer there.')
   })
 })
 

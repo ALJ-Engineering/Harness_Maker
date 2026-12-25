@@ -176,6 +176,28 @@ export function circuitPageCount(result: CircuitResult): number {
   return result.sheets.length + notDrawnPages(result).length
 }
 
+/** The titles of those pages. That of a sheet may be empty. */
+export function circuitPageTitles(result: CircuitResult): string[] {
+  return [...result.sheets.map((s) => s.title), ...notDrawnPages(result).map(() => 'Not drawn')]
+}
+
+/** Puts a page in its frame, with the title strip and the line under it. */
+function framed(
+  doc: HarnessDocument,
+  branding: PrintBranding,
+  pageCount: number
+): (section: string, title: string, inner: string, number: number) => Page {
+  const sheet = sheetMm({ paper: 'A3', orientation: 'landscape' })
+  const frame: Rect = { x: FRAME, y: FRAME, w: SHEET.wMm - 2 * FRAME, h: SHEET.hMm - 2 * FRAME }
+  const confidentiality = doc.drawing.titleBlock?.confidentiality ?? DEFAULT_CONFIDENTIALITY
+  const under = fitted(confidentiality, { x: FRAME, y: SHEET.hMm - FRAME + 0.8, w: frame.w, h: 5 }, 'middle', 2.5)
+  return (section, title, inner, number) => ({
+    id: `schematic-${number}`,
+    section,
+    svg: wrapPage(sheet, border(frame, BORDER) + inner + strip(doc, branding, title, `sheet ${number} of ${pageCount}`) + under)
+  })
+}
+
 /** The pages of the schematic, the first of the set. `pageCount` is that of the whole set. */
 export function buildCircuitPages(
   doc: HarnessDocument,
@@ -183,15 +205,7 @@ export function buildCircuitPages(
   branding: PrintBranding,
   pageCount: number
 ): Page[] {
-  const sheet = sheetMm({ paper: 'A3', orientation: 'landscape' })
-  const frame: Rect = { x: FRAME, y: FRAME, w: SHEET.wMm - 2 * FRAME, h: SHEET.hMm - 2 * FRAME }
-  const confidentiality = doc.drawing.titleBlock?.confidentiality ?? DEFAULT_CONFIDENTIALITY
-  const under = fitted(confidentiality, { x: FRAME, y: SHEET.hMm - FRAME + 0.8, w: frame.w, h: 5 }, 'middle', 2.5)
-  const page = (section: string, title: string, inner: string, number: number): Page => ({
-    id: `schematic-${number}`,
-    section,
-    svg: wrapPage(sheet, border(frame, BORDER) + inner + strip(doc, branding, title, `sheet ${number} of ${pageCount}`) + under)
-  })
+  const page = framed(doc, branding, pageCount)
   const { sheets, notDrawn } = result
   return [
     ...sheets.map((s, i) => page('PLC schematic', s.title, sheetSvg(s), i + 1)),
@@ -199,4 +213,19 @@ export function buildCircuitPages(
       page('Not drawn', 'Not drawn', notDrawnSvg(columns, notDrawn.length, i === 0), sheets.length + i + 1)
     )
   ]
+}
+
+/** Page `number` of them alone, counted from 1, for the screen: a long text in the title strip is slow to fit. */
+export function buildCircuitPage(
+  doc: HarnessDocument,
+  result: CircuitResult,
+  branding: PrintBranding,
+  pageCount: number,
+  number: number
+): Page {
+  const page = framed(doc, branding, pageCount)
+  const { sheets, notDrawn } = result
+  if (number <= sheets.length) return page('PLC schematic', sheets[number - 1].title, sheetSvg(sheets[number - 1]), number)
+  const i = number - 1 - sheets.length
+  return page('Not drawn', 'Not drawn', notDrawnSvg(notDrawnPages(result)[i], notDrawn.length, i === 0), number)
 }

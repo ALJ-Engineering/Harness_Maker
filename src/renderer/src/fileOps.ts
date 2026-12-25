@@ -8,6 +8,7 @@ import { buildDrawingSet, type DrawingSetOutput } from '@shared/print/drawingSet
 import { pageSetToHtml } from '@shared/print/html'
 import { sheetMm } from '@shared/print/sheet'
 import { isCircuit } from '@shared/model/circuitLayout'
+import type { CircuitResult } from '@shared/circuit/layout'
 import type { CircuitCatalog } from '@shared/circuit/units'
 import type { PartImages } from '@shared/print/picture'
 import {
@@ -19,7 +20,7 @@ import {
   usedPictureParts,
   withDataUris
 } from '@shared/print/exportSet'
-import type { HarnessDocument } from '@shared/model/schema'
+import type { DrawingType, HarnessDocument } from '@shared/model/schema'
 import type { PrintBranding } from '@shared/print/titleBlock'
 
 const DEFAULT_NAME = 'untitled.harness.json'
@@ -48,15 +49,17 @@ export { skippedPictureLine, usedPictureParts, withDataUris }
  * logo of its own.
  *
  * `catalog` is the parts library a PLC schematic takes its symbols from; without
- * it every device is a plain box.
+ * it every device is a plain box. `circuit` is its layout, if that was already
+ * computed.
  */
 export function buildExport(
   doc: HarnessDocument,
   images: PartImages = {},
   branding: PrintBranding = {},
-  catalog?: CircuitCatalog
+  catalog?: CircuitCatalog,
+  circuit?: CircuitResult
 ): DrawingSetOutput {
-  return buildDrawingSet(doc, sheetMm(doc.drawing.sheet), branding, images, catalog)
+  return buildDrawingSet(doc, sheetMm(doc.drawing.sheet), branding, images, catalog, circuit)
 }
 
 /**
@@ -129,7 +132,9 @@ export function useFileOps(): {
   openStartup: () => Promise<void>
   save: () => Promise<void>
   saveAs: () => Promise<void>
-  newDoc: () => void
+  /** Asks about unsaved changes; true when the open document may go. */
+  confirmDiscard: () => boolean
+  newDoc: (type: DrawingType) => void
   exportPdf: (images?: PartImages, opts?: ExportOptions) => Promise<void>
   exportBom: () => Promise<void>
 } {
@@ -154,19 +159,24 @@ export function useFileOps(): {
     noteRecent(written)
   }, [saveAs])
 
+  const confirmDiscard = useCallback(
+    () => !useHarnessStore.getState().dirty || window.confirm('Discard unsaved changes?'),
+    []
+  )
+
   const open = useCallback(async () => {
-    if (useHarnessStore.getState().dirty && !window.confirm('Discard unsaved changes?')) return
+    if (!confirmDiscard()) return
     const res = await window.api.openDocument()
     if (res) loadOpened(res)
-  }, [])
+  }, [confirmDiscard])
 
   // File ▸ Open Recent ▸ <path>: Open without the dialog.
   const openRecent = useCallback(async (path: string) => {
-    if (useHarnessStore.getState().dirty && !window.confirm('Discard unsaved changes?')) return
+    if (!confirmDiscard()) return
     const res = await window.api.openRecentDocument(path)
     if ('error' in res) window.alert(`Could not open file:\n${res.error}`)
     else loadOpened(res)
-  }, [])
+  }, [confirmDiscard])
 
   // The file named on the command line, loaded when the window comes up.
   const openStartup = useCallback(async () => {
@@ -176,11 +186,8 @@ export function useFileOps(): {
     else loadOpened(res)
   }, [])
 
-  const newDoc = useCallback(() => {
-    const { dirty, newDocument } = useHarnessStore.getState()
-    if (dirty && !window.confirm('Discard unsaved changes?')) return
-    newDocument()
-  }, [])
+  // File ▸ New: `confirmDiscard`, then the shell asks for the type (`NewDialog`), then this.
+  const newDoc = useCallback((type: DrawingType) => useHarnessStore.getState().newDocument(type), [])
 
   const exportPdf = useCallback(async (images: PartImages = {}, opts: ExportOptions = {}) => {
     const { doc, filePath } = useHarnessStore.getState()
@@ -243,5 +250,5 @@ export function useFileOps(): {
     if (written) window.alert(`Exported:\n${written.join('\n')}`)
   }, [])
 
-  return { open, openRecent, openStartup, save, saveAs, newDoc, exportPdf, exportBom }
+  return { open, openRecent, openStartup, save, saveAs, confirmDiscard, newDoc, exportPdf, exportBom }
 }

@@ -147,6 +147,8 @@ body,
   flex: 1;
   display: flex;
   min-height: 0;
+  /* The tabs of a PLC schematic with many sheets scroll; they do not widen the window. */
+  min-width: 0;
   /* Positioning context for the floating chrome. The inspector and the DRC
      popover are NOT in here: both float against the viewport (they are
      out-of-flow siblings of this box), so this element now spans the whole
@@ -166,6 +168,101 @@ body,
   flex: 1;
   min-height: 0;
   min-width: 0;
+}
+
+/* ── PLC schematic pane ──────────────────────────────────
+   The page as it is printed, clear of the chrome that floats over it: the top
+   strip, the bottom bar and, at the right edge of the window, the inspector.
+   ──────────────────────────────────────────────────────── */
+.circuit {
+  --clear: 14px;
+  display: flex;
+  flex-direction: column;
+}
+.circuit--right {
+  --clear: 364px;
+}
+.app__body:has(.panel--collapsed) .circuit--right {
+  --clear: 14px;
+}
+/* The space is around the contents: as padding of the pane it would move the
+   divider of a split canvas. */
+.circuit__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 54px var(--clear) 8px 14px;
+}
+/* Collapsed, the inspector covers no more than the end of the line of tabs. */
+.app__body:has(.panel--collapsed) .circuit--right .circuit__bar {
+  margin-right: 364px;
+}
+.circuit__bar .seg__btn {
+  flex: none;
+  white-space: nowrap;
+}
+.circuit__bar .seg__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* As wide as its tabs or as the room beside the zoom, whichever is less. Under
+   160px the zoom goes below it. */
+.circuit__tabs {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: max-content;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.circuit__zoom {
+  flex: none;
+}
+/* `container-type` lets the page take its size from the room there is, in CSS. */
+.circuit__view {
+  container-type: size;
+  flex: 1;
+  min-height: 0;
+  margin: 0 var(--clear) 56px 14px;
+  display: flex;
+  overflow: auto;
+}
+.circuit__view:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* The largest A3 landscape page that fits (`--zoom: 1`), times the zoom. White
+   paper in both themes; the 8px leave room for its shadow. */
+.circuit__page {
+  flex: none;
+  width: calc(var(--zoom) * min(100cqw - 8px, (100cqh - 8px) * 420 / 297));
+  aspect-ratio: 420 / 297;
+  margin: auto;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.circuit__page > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.circuit__empty {
+  flex: 1;
+  margin: 54px var(--clear) 56px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+.circuit__empty p {
+  margin: 0;
+  max-width: 420px;
 }
 
 /* ── Floating chrome ─────────────────────────────────────
@@ -193,6 +290,35 @@ body,
      underneath it. The strip is `pointer-events: none`, so it never blocks
      clicks on the card. */
   z-index: 25;
+}
+/* A PLC schematic has a third view, so its pickers need more room than the strip
+   has in a small split window. The file name gives way first; below 920px a
+   button of a view that is not shown is only its dot (its title names it). */
+.chrome--circuit {
+  container-type: inline-size;
+}
+.chrome--circuit .chrome__group:first-child {
+  min-width: 0;
+}
+.chrome--circuit .chrome__group:last-child,
+.chrome--circuit .chip--btn {
+  flex: none;
+}
+.chrome--circuit .chip--file {
+  min-width: 0;
+}
+.chrome--circuit .chip__name {
+  overflow: hidden;
+  /* The chip's own line is as low as the letters: this would cut a "p". */
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (max-width: 920px) {
+  .chrome--circuit .seg + .seg .seg__btn:not(.seg__btn--on) .seg__text,
+  .chrome--circuit .seg:has(+ .seg) .seg__btn:not(.seg__btn--on) .seg__text {
+    display: none;
+  }
 }
 .chrome--bottom {
   bottom: 14px;
@@ -327,8 +453,12 @@ body,
   line-height: 1;
   cursor: pointer;
 }
-.seg__btn:hover {
+.seg__btn:hover:not(:disabled) {
   color: var(--ink);
+}
+.seg__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .seg__btn--on {
   background: var(--row-hover);
@@ -630,6 +760,13 @@ body,
   color: #fff;
 }
 
+/* Not available now: looks like every other disabled button, not like a call to action. */
+.panel__add--primary:disabled {
+  background: var(--chip-bg);
+  border-color: var(--chip-border);
+  color: var(--ink-mute);
+}
+
 /* Picture row: thumbnail + Choose…/Remove, in the connector/terminal/splice
    editors. The thumbnail is `contain` so a portrait photo is letterboxed
    rather than cropped — same rule the printed block uses. */
@@ -862,6 +999,89 @@ textarea.pf__input {
   cursor: pointer;
   font-size: 12px;
   padding: 2px;
+}
+/* The rails of a PLC schematic: a line of fields, and under it the splices as
+   chips. A rail is one `tbody`, so the rule goes between those. */
+.cavtable--rails {
+  table-layout: fixed;
+}
+.cavtable--rails th:nth-child(2) {
+  width: 84px;
+}
+.cavtable--rails th:nth-child(3) {
+  width: 72px;
+}
+.cavtable--rails td {
+  border-bottom: none;
+}
+.cavtable--rails tbody:not(:last-child) tr:last-child td {
+  border-bottom: 1px solid var(--table-line);
+}
+.cavtable--rails tr:last-child td {
+  padding: 0 6px 6px;
+}
+.cavtable--rails .pf__chip {
+  background: var(--chip-bg);
+}
+.pf__chip-del:disabled {
+  color: var(--ink-mute);
+  opacity: 0.5;
+  cursor: default;
+}
+.plc__tools {
+  text-align: right;
+  white-space: nowrap;
+}
+.plc__tools .cavtable__del {
+  width: 18px;
+  padding: 2px 0;
+  line-height: 16px;
+  vertical-align: middle;
+}
+.plc__tools .cavtable__del:not(:last-child) {
+  color: var(--ink);
+}
+.plc__tools .cavtable__del:disabled {
+  opacity: 0.3;
+}
+.cavtable .plc__pick {
+  width: 78px;
+  color: var(--ink-soft);
+}
+.plc__hint,
+.plc__said {
+  margin: 0 0 8px;
+  color: var(--ink-mute);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.plc__said {
+  margin: 8px 0 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.plc__said:empty,
+.pf-error:empty {
+  display: none;
+}
+.plc__actions {
+  display: flex;
+  gap: 6px;
+}
+.plc__new,
+.plc__ask {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+}
+.plc__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-color: var(--sev-warning);
+  font-size: 12px;
+  line-height: 1.45;
 }
 .cavtable__del:disabled {
   color: var(--ink-mute);
@@ -1469,6 +1689,37 @@ textarea.pf__input {
   gap: 8px;
 }
 
+/* ── File ▸ New: one big button for each drawing type ───────────────────── */
+.new {
+  max-width: 460px;
+}
+.new__choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.new__choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--chip-border);
+  border-radius: 8px;
+  background: var(--chip-bg);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.new__choice:hover {
+  background: var(--row-hover);
+}
+.new__choice span {
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 /* ── Parts library dialog (browser + editor) ────────────────────────────── */
 .libdlg {
   min-width: 640px;
@@ -1574,6 +1825,12 @@ textarea.pf__input {
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+}
+.libdlg__place:disabled {
+  background: var(--chip-bg);
+  border-color: var(--chip-border);
+  color: var(--ink-mute);
+  cursor: default;
 }
 .libdlg__errors {
   font-size: 12px;

@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { circuitFixture, generatedFixture } from '../circuit/fixture'
 import { circuitEmptyReason, layoutCircuit } from '../circuit/layout'
 import { buildCircuitPages, circuitPageCount } from '../circuit/pages'
-import { buildDrawingSet, missingSymbolsLine, pictureInfoLine, warningsCentre } from './drawingSet'
+import { buildDrawingSet, circuitSetPageCount, missingSymbolsLine, pictureInfoLine, warningsCentre } from './drawingSet'
 import { pageSetToHtml } from './html'
 import { demoDocument } from '../model/document'
 import type { DrawingType, HarnessDocument } from '../model/schema'
@@ -155,6 +155,21 @@ describe('buildDrawingSet for a PLC schematic', () => {
     expect(set.parts[0].pages).toEqual(buildCircuitPages(doc, layout, {}, set.pageCount))
     expect(set.circuit!.sheets).toEqual(layout.sheets)
     expect(build(doc).parts[0].pages).not.toEqual(set.parts[0].pages)
+  })
+
+  it('draws a layout that was already computed, and does not compute another', () => {
+    const { doc, catalog } = generatedFixture()
+    const layout = layoutCircuit(doc, catalog)
+    const set = buildDrawingSet(doc, A4, {}, {}, undefined, layout)
+    expect(set.circuit).toBe(layout)
+    expect(set.parts).toEqual(build(doc, catalog).parts)
+  })
+
+  it('has as many pages as counted beforehand', () => {
+    const { doc, catalog } = generatedFixture()
+    expect(circuitSetPageCount(doc, layoutCircuit(doc, catalog), {})).toBe(build(doc, catalog).pageCount)
+    doc.circuit!.placements = doc.circuit!.placements.filter((p) => p.unit !== 'coil')
+    expect(circuitSetPageCount(doc, layoutCircuit(doc, catalog), {})).toBe(build(doc, catalog).pageCount)
   })
 
   it('ignores the sheet of the formboard and the part pictures', () => {

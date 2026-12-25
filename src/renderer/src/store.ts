@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import type { Draft } from 'immer'
 import type {
+  DrawingType,
   HarnessDocument,
   Vec2,
   Id,
@@ -50,7 +51,7 @@ import { isIdentityView, normaliseView } from '@shared/print/picture'
 import { framedSheetOrigin } from '@shared/print/board'
 import { computeFormboard } from '@shared/model/formboard'
 import { textKeyOwners, TEXT_OFFSET_SNAP_MM } from '@shared/model/textOffsets'
-import { pruneCircuitLayout } from '@shared/model/circuitLayout'
+import { isCircuit, pruneCircuitLayout } from '@shared/model/circuitLayout'
 import type { CircuitEdit } from '@shared/circuit/edit'
 import { instantiateCable, instantiateConnector, instantiateFreeTerminal, instantiateSplice } from '@shared/parts/instantiate'
 import type { LibraryPart } from '@shared/parts/librarySchema'
@@ -59,7 +60,18 @@ import type { PartCatalog } from '@shared/parts/catalog'
 const HISTORY_LIMIT = 200
 
 /** What one canvas pane shows. Widened with 'parts' | 'connections' in a later branch. */
-export type PaneView = 'schematic' | 'formboard'
+export type PaneView = 'schematic' | 'formboard' | 'circuit'
+/** The views that are a canvas (`HarnessPane`). A PLC schematic is a page to look at (`CircuitPane`). */
+export type CanvasView = Exclude<PaneView, 'circuit'>
+
+/**
+ * What a pane really shows: 'circuit' only while the document is one. The pane
+ * keeps the view it was given, so a redo of the type switch brings the PLC
+ * schematic back.
+ */
+export function shownView(view: PaneView, doc: HarnessDocument): PaneView {
+  return view === 'circuit' && !isCircuit(doc) ? 'formboard' : view
+}
 
 /**
  * Which drawing block a pin/clear targets — a pinout table (a connector's OR a free
@@ -189,7 +201,8 @@ export interface HarnessState {
   loadMigrations: string[]
 
   setDocument: (doc: HarnessDocument, path: string | null, load?: LoadInfo, opts?: SetDocumentOpts) => void
-  newDocument: () => void
+  /** An empty document; without a type, a formboard. */
+  newDocument: (type?: DrawingType) => void
   /**
    * The document is on disk at `path`. `written` is the document that was
    * serialised (default: the current one): an edit that landed while the write
@@ -241,7 +254,10 @@ export interface HarnessState {
    */
   commitLabelAnchors: (moves: AnchorMove[]) => void
 
-  /** What one canvas pane shows. Widened with 'parts' | 'connections' in a later branch. */
+  /**
+   * What each pane was last given to show; read it through `shownView`. A document that
+   * is, or becomes, a PLC schematic comes up as one in the left pane.
+   */
   panes: { split: boolean; left: PaneView; right: PaneView }
   setPaneView: (side: 'left' | 'right', view: PaneView) => void
   setSplit: (split: boolean) => void
@@ -1077,11 +1093,14 @@ export const useHarnessStore = create<HarnessState>()(
         state.dirty = pinned !== baseline
         state.loadRepairs = load?.repairs ?? []
         state.loadMigrations = [...(load?.migrated ?? []), ...(pinned !== doc ? [SHEET_ORIGIN_PINNED_NOTE] : [])]
+        if (isCircuit(doc)) state.panes.left = 'circuit'
       })
     },
 
-    newDocument: () => {
-      const fresh = withPinnedSheetOrigin(emptyDocument())
+    newDocument: (type) => {
+      const empty = emptyDocument()
+      if (type === 'circuit') empty.drawing.type = type
+      const fresh = withPinnedSheetOrigin(empty)
       set((state) => {
         state.doc = fresh
         state.filePath = null
@@ -1091,6 +1110,7 @@ export const useHarnessStore = create<HarnessState>()(
         state.savedDoc = fresh
         state.loadRepairs = []
         state.loadMigrations = []
+        if (type === 'circuit') state.panes.left = 'circuit'
       })
     },
 
@@ -1122,6 +1142,7 @@ export const useHarnessStore = create<HarnessState>()(
         recipe(state.doc)
         pruneTextOffsets(state.doc)
         pruneCircuitLayout(state.doc as HarnessDocument)
+        if (isCircuit(state.doc as HarnessDocument) && !isCircuit(prev)) state.panes.left = 'circuit'
         state.dirty = state.doc !== state.savedDoc
       })
     },
@@ -1135,16 +1156,16 @@ export const useHarnessStore = create<HarnessState>()(
 
     batchEdit: (run) => {
       // Frozen immer snapshots: holding the references is a full snapshot.
-      const { doc, past, future, dirty } = get()
+      const { doc, past, future, dirty, panes } = get()
       let ok: boolean
       try {
         ok = run()
       } catch (e) {
-        set({ doc, past, future, dirty })
+        set({ doc, past, future, dirty, panes })
         throw e
       }
       if (!ok) {
-        set({ doc, past, future, dirty })
+        set({ doc, past, future, dirty, panes })
         return false
       }
       const now = get().doc

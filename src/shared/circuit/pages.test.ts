@@ -9,7 +9,7 @@ import { circuitFixture } from './fixture'
 import { planGenerate } from './generate'
 import { FRAME, SHEET, STRIP, unitRect } from './grid'
 import { layoutCircuit, type CircuitResult } from './layout'
-import { buildCircuitPages, circuitPageCount } from './pages'
+import { buildCircuitPage, buildCircuitPages, circuitPageCount, circuitPageTitles } from './pages'
 import { symbolSvg } from './symbols/art'
 import { SYMBOL_PINS } from './symbols/pins'
 import { thickness, widthMm, type PlacedText } from './texts'
@@ -562,5 +562,23 @@ describe('the Not drawn list', () => {
       p.texts.forEach((t, i) => expect(p.texts.slice(i + 1).filter((o) => overlap(t.box, o.box))).toEqual([]))
       expect(Math.min(...p.texts.map((t) => t.size))).toBeGreaterThanOrEqual(1.8)
     }
+  })
+})
+
+describe('one page of the schematic', () => {
+  it('is the page of that number in the set, sheet or list', () => {
+    const { doc, catalog } = generated()
+    apply(doc, planUnplace(doc, { ownerId: 'conn-K1' }))
+    const result = layoutCircuit(doc, catalog)
+    const all = buildCircuitPages(doc, result, LOGO, 9)
+    expect(all.map((p) => p.section).at(-1)).toBe('Not drawn')
+    expect(all.map((_, i) => buildCircuitPage(doc, result, LOGO, 9, i + 1))).toEqual(all)
+  })
+
+  it('has a title, for its tab', () => {
+    const { doc, catalog } = generated()
+    expect(circuitPageTitles(layoutCircuit(doc, catalog))).toEqual(doc.circuit!.sheets.map((s) => s.title))
+    apply(doc, planUnplace(doc, { ownerId: 'conn-K1' }))
+    expect(circuitPageTitles(layoutCircuit(doc, catalog)).at(-1)).toBe('Not drawn')
   })
 })

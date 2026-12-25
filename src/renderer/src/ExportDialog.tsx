@@ -107,6 +107,12 @@ export function ExportDialog({
   const tileSide = sheet.orientation === 'landscape' ? 'portrait' : 'landscape'
   const docLine = count(docPages, 'A4 document page')
   const noSymbol = missingSymbolsLine(summary.missingSymbols)
+  // Said above the lists: on a long one nothing else shows that more follows.
+  const counts = [
+    notDrawn.length > 0 && `${count(notDrawn.length, 'wire')} not drawn`,
+    warnings.length > 0 && count(warnings.length, 'warning'),
+    noSymbol && `${count(summary.missingSymbols.length, 'part')} without a symbol`
+  ].filter(Boolean)
   const problems = overlaps.length > 0 || (empty === null && notDrawn.length + warnings.length > 0)
 
   return (
@@ -135,12 +141,17 @@ export function ExportDialog({
               : `${circuit ? count(drawingPages, 'A3 schematic sheet') : '1 drawing sheet'} + ${docLine} = ${summary.pages} pages`}
           </div>
         )}
-        {circuit && empty === null && (problems || noSymbol) && (
-          <div className="modal__scroll" data-testid="export-problems">
-            <Problems heading={`Not drawn: ${count(notDrawn.length, 'wire')}`} lines={notDrawn} />
-            <Problems heading={count(warnings.length, 'warning')} lines={warnings} />
-            {noSymbol && <div className="modal__info">{noSymbol}</div>}
-          </div>
+        {circuit && empty === null && counts.length > 0 && (
+          <>
+            <div className="modal__row" data-testid="export-counts">
+              {counts.join(', ')}
+            </div>
+            <div className="modal__scroll" data-testid="export-problems">
+              <Problems heading={`Not drawn: ${count(notDrawn.length, 'wire')}`} lines={notDrawn} />
+              <Problems heading={count(warnings.length, 'warning')} lines={warnings} />
+              {noSymbol && <div className="modal__info">{noSymbol}</div>}
+            </div>
+          </>
         )}
         {summary.warning && <div className="modal__row modal__warn">{summary.warning}</div>}
         {overlaps.length > 0 && (

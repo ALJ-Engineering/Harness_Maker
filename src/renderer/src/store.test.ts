@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { useHarnessStore } from './store'
+import { shownView, useHarnessStore } from './store'
 import { emptyDocument, demoDocument } from '@shared/model/document'
 import { routeConnected, wireLength } from '@shared/model/geometry'
 import type { HarnessDocument } from '@shared/model/schema'
@@ -10,7 +10,7 @@ import { runDrc } from '@shared/drc'
 import { computeFormboard } from '@shared/model/formboard'
 import { framedSheetOrigin } from '@shared/print/board'
 import { circuitFixture } from '@shared/circuit/fixture'
-import { planSheet } from '@shared/circuit/edit'
+import { planDrawingType, planSheet } from '@shared/circuit/edit'
 import { planGenerate } from '@shared/circuit/generate'
 import { resolveUnits } from '@shared/circuit/units'
 
@@ -2852,5 +2852,83 @@ describe('editCircuit', () => {
     expect(s().editCircuit((d) => planSheet(d, 1, { title: 'x' }))).toEqual({ error: 'There is no sheet 1 (sheets: none).' })
     expect(s().doc).toBe(before)
     expect(s().past).toEqual([])
+  })
+})
+
+describe('the view of a PLC schematic', () => {
+  const panes = (left: 'schematic' | 'formboard' | 'circuit') => ({ split: false, left, right: 'formboard' as const })
+  const formboard = (): HarnessDocument => {
+    const { doc } = circuitFixture()
+    delete doc.drawing.type
+    return doc
+  }
+  const open = (doc: HarnessDocument): void => s().setDocument(doc, '/tmp/t.harness.json', undefined, { pinSheetOrigin: false })
+  const switchTo = (type: 'formboard' | 'circuit') => s().editCircuit((d) => planDrawingType(d, type))
+  /** What the left pane shows. */
+  const left = (): string => shownView(s().panes.left, s().doc)
+
+  beforeEach(() => useHarnessStore.setState({ panes: panes('schematic') }))
+
+  it('is shown only while the document is one', () => {
+    const { doc } = circuitFixture()
+    expect((['schematic', 'formboard', 'circuit'] as const).map((v) => shownView(v, doc))).toEqual(['schematic', 'formboard', 'circuit'])
+    expect((['schematic', 'formboard', 'circuit'] as const).map((v) => shownView(v, formboard()))).toEqual([
+      'schematic',
+      'formboard',
+      'formboard'
+    ])
+  })
+
+  it('comes up in the left pane when such a file is opened, and not for a formboard', () => {
+    open(formboard())
+    expect(s().panes).toEqual(panes('schematic'))
+    open(circuitFixture().doc)
+    expect(s().panes).toEqual(panes('circuit'))
+  })
+
+  it('comes up for a new one, which is a saved, empty document of that type', () => {
+    s().newDocument('circuit')
+    expect(s().doc.drawing.type).toBe('circuit')
+    expect(s().panes.left).toBe('circuit')
+    expect([s().dirty, s().past, s().filePath]).toEqual([false, [], null])
+  })
+
+  it('stays away from a new formboard, whose file says nothing of a type', () => {
+    s().newDocument('formboard')
+    expect(s().doc.drawing).not.toHaveProperty('type')
+    s().newDocument()
+    expect(s().doc.drawing).not.toHaveProperty('type')
+    expect(s().panes).toEqual(panes('schematic'))
+  })
+
+  it('comes up when the type is switched, but not at every later edit', () => {
+    open(formboard())
+    switchTo('circuit')
+    expect(left()).toBe('circuit')
+    s().setPaneView('left', 'schematic')
+    s().applyEdit((d) => void (d.connectors[0].designator = 'A9'))
+    expect(left()).toBe('schematic')
+  })
+
+  it('undo of the type switch with the PLC view open shows the formboard', () => {
+    open(formboard())
+    switchTo('circuit')
+    s().undo()
+    expect(left()).toBe('formboard')
+    s().redo()
+    expect(left()).toBe('circuit')
+  })
+
+  it('stays away when the batch that switched the type is refused', () => {
+    open(formboard())
+    s().batchEdit(() => (switchTo('circuit'), false))
+    expect(s().panes).toEqual(panes('schematic'))
+    expect(() =>
+      s().batchEdit(() => {
+        switchTo('circuit')
+        throw new Error('stop')
+      })
+    ).toThrow('stop')
+    expect(s().panes).toEqual(panes('schematic'))
   })
 })

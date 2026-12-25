@@ -55,6 +55,15 @@ describe('refFlowTarget — which element stands for a DRC ref in one view', () 
     expect(refFlowTarget(doc, ref, SCHEMATIC)).toBeNull()
   })
 
+  it('a PLC schematic can show none of them: its page is a picture', () => {
+    for (const kind of ['connector', 'splice', 'freeTerminal', 'wire', 'segment', 'branchPoint'] as const)
+      expect(refFlowTarget(doc, { kind, id: 'x' }, 'circuit'), kind).toBeNull()
+    expect(refFlowTarget(doc, { kind: 'cavity', id: 'cav-x1-2' }, 'circuit')).toBeNull()
+    expect(refFlowTarget(doc, { kind: 'block', id: 'bom' }, 'circuit')).toBeNull()
+    // A canvas beside it still can.
+    expect(resolveJumpTarget(doc, { kind: 'wire', id: 'wire-1' }, ['circuit', SCHEMATIC])).toEqual({ kind: 'edge', id: 'wire-1' })
+  })
+
   it('things that are neither node nor edge resolve to nothing in either view', () => {
     for (const kind of ['cable', 'sleeving', 'twist'] as const) {
       const ref: EntityRef = { kind, id: 'x' }

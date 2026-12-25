@@ -10,7 +10,8 @@ import { isCircuit } from '@shared/model/circuitLayout'
  * whose contributors are all unknown) contributes 0, never `NaN`: the chip is a
  * running total, not a claim that every length is known. The exception is a
  * circuit project with no known length at all, which is the normal state there:
- * its total is null, not 0.
+ * its total is null, not 0. Its sheets are always A3 landscape, whatever the
+ * formboard's sheet is.
  *
  * Callers memoise this on `doc` — the cut list walks every wire.
  */
@@ -22,7 +23,7 @@ export function docStats(doc: HarnessDocument): {
   const rows = computeCutList(doc)
   const untyped = isCircuit(doc) && rows.length > 0 && rows.every((r) => r.lengthMm === null)
   const totalLengthMm = untyped ? null : rows.reduce((sum, r) => sum + (r.lengthMm ?? 0), 0)
-  return { wires: doc.wires.length, totalLengthMm, sheetLabel: sheetLabel(doc.drawing.sheet) }
+  return { wires: doc.wires.length, totalLengthMm, sheetLabel: isCircuit(doc) ? 'A3 L' : sheetLabel(doc.drawing.sheet) }
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { Endpoint, HarnessDocument, Id, Sleeving, SleevingType } from './schema'
+import type { DrawingType, Endpoint, HarnessDocument, Id, Sleeving, SleevingType } from './schema'
 import { endpointBodyId } from './endpoints'
 
 /** Human-readable label for an endpoint, e.g. "X1.3" or "T1 ring → B+ stud". */
@@ -30,6 +30,12 @@ export function describeEndpoint(doc: HarnessDocument, ep: Endpoint): string {
 /** @see endpointBodyId — kept under its old name for existing callers. */
 export function endpointNodeId(doc: HarnessDocument, ep: Endpoint): string | null {
   return endpointBodyId(doc, ep)
+}
+
+/** What each drawing type is called where the user chooses it. */
+export const DRAWING_TYPE_LABEL: Record<DrawingType, string> = {
+  formboard: 'Formboard harness',
+  circuit: 'PLC schematic'
 }
 
 /** What each sleeving type is called on the drawing, in the BOM and in the panel. */

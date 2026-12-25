@@ -1,21 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { runDrc } from '@shared/drc'
 import type { EntityRef, Finding } from '@shared/drc'
+import { isCircuit } from '@shared/model/circuitLayout'
 import type { HarnessDocument } from '@shared/model/schema'
 import { bodyPartNumbers as bodyPicturePartNumbers } from '@shared/print/exportSet'
 import { drawingFindings } from '@shared/print/drawingFindings'
-import { useHarnessStore, type PaneView } from '../store'
+import { shownView, useHarnessStore, type PaneView } from '../store'
 import { HarnessPane, type HarnessPaneHandle } from './HarnessPane'
+import { CircuitPane } from './CircuitPane'
+import { useCircuitDrawing } from './useCircuitDrawing'
 import { findingKey, formboardIds, resolveJumpTarget, revealSide, type FlowTarget } from './drcJump'
 import { crossViewIds } from './crossView'
 import { useFileOps, baseName, buildExport } from '../fileOps'
 import { usePartImages } from '../usePartImages'
 import { usePartsLibrary } from '../usePartsLibrary'
 import type { LibraryFaceView } from '@shared/parts/librarySchema'
-import { PropertiesPanel, type Selection } from '../panel/PropertiesPanel'
+import { PropertiesPanel, presentSelection, type Selection } from '../panel/PropertiesPanel'
 import { DrcPanel } from '../panel/DrcPanel'
 import { ExportDialog, exportSummary } from '../ExportDialog'
 import { LibraryDialog, type LibraryDlgState } from '../LibraryDialog'
+import { NewDialog } from '../NewDialog'
 import { useTheme } from '../useTheme'
 import { runTool } from '../mcp/tools'
 import { listLibrary } from '../mcp/library'
@@ -32,7 +36,7 @@ function highlightIds(
   viewMode: PaneView
 ): Set<string> {
   const out = new Set<string>()
-  if (!sel) return out
+  if (!sel || viewMode === 'circuit') return out
   if (sel.kind === 'twist') {
     const tw = doc.twists.find((t) => t.id === sel.id)
     if (!tw) return out
@@ -81,7 +85,8 @@ function sameSelection(a: Selection, b: Selection): boolean {
 
 /**
  * The editor shell: document-level state, the toolbar, the inspector, the DRC
- * panel and the modals — and the one or two `HarnessPane`s of the split canvas.
+ * panel and the modals — and the one or two panes of the split canvas, each a
+ * `HarnessPane` or, for a PLC schematic, a `CircuitPane`.
  *
  * The shell owns the SELECTION; the panes own their own React Flow view state.
  * A pane reports its selection up, the shell stores it once and pushes the same
@@ -102,12 +107,23 @@ export function AppShell(): React.JSX.Element {
   const addSpliceFromPart = useHarnessStore((s) => s.addSpliceFromPart)
   const undo = useHarnessStore((s) => s.undo)
   const redo = useHarnessStore((s) => s.redo)
-  const panes = useHarnessStore((s) => s.panes)
+  const storedPanes = useHarnessStore((s) => s.panes)
+  const circuit = isCircuit(doc)
+  // What the panes really show. Everything below reads this, never the store's.
+  const panes = useMemo(
+    () => ({
+      split: storedPanes.split,
+      left: shownView(storedPanes.left, doc),
+      right: shownView(storedPanes.right, doc)
+    }),
+    // `doc` counts only for its type: a new object on every edit would re-seed the panes.
+    [storedPanes, circuit]
+  )
   const setPaneView = useHarnessStore((s) => s.setPaneView)
   const setSplit = useHarnessStore((s) => s.setSplit)
   const refreshPartRefs = useHarnessStore((s) => s.refreshPartRefs)
 
-  const { open, openRecent, openStartup, save, saveAs, newDoc, exportPdf, exportBom } = useFileOps()
+  const { open, openRecent, openStartup, save, saveAs, confirmDiscard, newDoc, exportPdf, exportBom } = useFileOps()
 
   // The UI theme. It reaches the CANVAS only by being threaded into the pane's
   // projection (see `HarnessPane`'s `flow` memo): React Flow repaints an edge on
@@ -157,6 +173,10 @@ export function AppShell(): React.JSX.Element {
       (activeSideRef.current === 'right' ? rightPaneRef : leftPaneRef).current,
     []
   )
+  // The sheet each pane shows of a PLC schematic. Kept here, so a look at the formboard does not lose it.
+  const [sheets, setSheets] = useState<Record<PaneSide, string | null>>({ left: null, right: null })
+  const onLeftSheet = useCallback((key: string) => setSheets((s) => ({ ...s, left: key })), [])
+  const onRightSheet = useCallback((key: string) => setSheets((s) => ({ ...s, right: key })), [])
 
   // Part photos. The library is keyed by part number, so the hook is told which
   // part numbers this document uses; its `images` map then feeds the canvas
@@ -194,15 +214,20 @@ export function AppShell(): React.JSX.Element {
   const parts = usePartImages(partNumbers, faceViews, photoWidths)
   const drcCatalog = library.catalog
 
+  // The sheets of a PLC schematic, laid out once for the pane, the findings and
+  // the export dialog. A moment behind the document after an edit.
+  const drawing = useCircuitDrawing(doc, drcCatalog)
+  const branding = useMemo(() => ({ logoDataUri: parts.logo ?? undefined }), [parts.logo])
+
   // What the drawing has to say about how it prints. The canvas plans the same
   // board inside each pane's projection memo, out of reach from here, so it is
   // planned once more — memoised on the document and the parts library, the
   // things the drawing depends on, so a selection click or a theme toggle does
   // not re-run it.
-  const printFindings = useMemo(
-    () => drawingFindings(doc, { catalog: drcCatalog, images: parts.images }),
-    [doc, drcCatalog, parts.images]
-  )
+  const printFindings = useMemo(() => {
+    if (!isCircuit(doc)) return drawingFindings(doc, { images: parts.images })
+    return drawing ? drawingFindings(drawing.doc, { circuit: drawing.layout }) : []
+  }, [doc, drawing, parts.images])
 
   // DRC — recompute findings whenever the document changes. Repairs made by the
   // load-time reconcile ride along as `info` findings: the panel already has
@@ -242,16 +267,16 @@ export function AppShell(): React.JSX.Element {
   // "Tile on A4" in the export dialog — remembered for the session, so it stays ticked between prints.
   const [tileA4, setTileA4] = useState(false)
   const [libraryDlg, setLibraryDlg] = useState<LibraryDlgState>(null)
+  const [newDlg, setNewDlg] = useState(false)
+  const closeNewDlg = useCallback(() => setNewDlg(false), [])
   // Built only while the dialog is open — building the drawing set is not free
   // on a large harness. Always the document's own sheet: there is no per-export
   // paper choice any more (the sheet is fixed on the formboard).
-  const toExport = useMemo(
-    () =>
-      exportDlg
-        ? exportSummary(buildExport(doc, parts.images, { logoDataUri: parts.logo ?? undefined }, drcCatalog), printFindings)
-        : null,
-    [exportDlg, doc, parts.images, parts.logo, drcCatalog, printFindings]
-  )
+  const toExport = useMemo(() => {
+    const printed = isCircuit(doc) ? drawing?.doc : doc
+    if (!exportDlg || !printed) return null
+    return exportSummary(buildExport(printed, parts.images, branding, drcCatalog, drawing?.layout), printFindings)
+  }, [exportDlg, doc, drawing, parts.images, branding, drcCatalog, printFindings])
   // Dismissed findings stay hidden until Reset; ones that resolve (vanish from
   // `findings` on the next recompute) simply stop being shown — their stale key
   // in the set is harmless. `dismissedShown` counts only still-present ones.
@@ -289,7 +314,8 @@ export function AppShell(): React.JSX.Element {
   const [paneSelection, setPaneSelection] = useState<Selection>({ kind: 'none' })
 
   // What the properties panel inspects: a selected treatment wins over the canvas.
-  const selection: Selection = treatmentSel ?? paneSelection
+  const selection: Selection =
+    treatmentSel ?? (activeView === 'circuit' ? presentSelection(doc, paneSelection) : paneSelection)
 
   // …and what BOTH panes select. Memoised on `paneSelection`, which only changes
   // when its CONTENTS change, so the set's identity is stable and the panes'
@@ -327,7 +353,7 @@ export function AppShell(): React.JSX.Element {
     [handlePaneSelection]
   )
 
-  // A click on empty canvas.
+  // A click on empty canvas. The canvas has dropped its own selection by then.
   const clearMarks = useCallback(() => {
     setTreatmentSel(null)
     setSpotKey(null)
@@ -383,7 +409,9 @@ export function AppShell(): React.JSX.Element {
       if (action === 'open') open()
       else if (action === 'save') save()
       else if (action === 'saveAs') saveAs()
-      else if (action === 'new') newDoc()
+      else if (action === 'new') {
+        if (confirmDiscard()) setNewDlg(true)
+      }
       else if (action === 'undo') undo()
       else if (action === 'redo') redo()
       else if (action === 'exportDrawingSet') setExportDlg(true)
@@ -399,7 +427,7 @@ export function AppShell(): React.JSX.Element {
         }
       }
     })
-  }, [open, save, saveAs, newDoc, undo, redo, exportBom, library.catalog, refreshPartRefs])
+  }, [open, save, saveAs, confirmDiscard, undo, redo, exportBom, library.catalog, refreshPartRefs])
 
   // File ▸ Open Recent ▸ <file>.
   useEffect(() => window.api.onOpenRecent((path) => void openRecent(path)), [openRecent])
@@ -419,11 +447,17 @@ export function AppShell(): React.JSX.Element {
 
   // Model-mm drop point for an add with no cursor to anchor to — today only
   // "Place on board" from the library: the centre of the FOCUSED pane's
-  // viewport. The refs are set on mount, so the fallback only ever guards a call
-  // that cannot happen (no button exists to press before the panes are there).
+  // viewport, or of the other one while the focused pane is a PLC schematic. With
+  // no canvas on screen the button is disabled, and an agent's bodies go to 0,0.
+  const canvasSide = useCallback((): PaneSide | null => {
+    if (activePane()) return activeSideRef.current
+    return leftPaneRef.current ? 'left' : rightPaneRef.current ? 'right' : null
+  }, [activePane])
+  const paneAt = (side: PaneSide | null): HarnessPaneHandle | null =>
+    side === null ? null : (side === 'right' ? rightPaneRef : leftPaneRef).current
   const addDropPos = useCallback(
-    (): { x: number; y: number } => activePane()?.centerFlowPos() ?? { x: 0, y: 0 },
-    [activePane]
+    (): { x: number; y: number } => paneAt(canvasSide())?.centerFlowPos() ?? { x: 0, y: 0 },
+    [canvasSide]
   )
 
   // The views a DRC jump may land in, focused pane first: a finding whose ref
@@ -499,6 +533,43 @@ export function AppShell(): React.JSX.Element {
     []
   )
 
+  const pane = (side: PaneSide): React.JSX.Element => {
+    const left = side === 'left'
+    const mode = panes[side]
+    if (mode === 'circuit')
+      return (
+        <CircuitPane
+          drawing={drawing}
+          branding={branding}
+          page={sheets[side]}
+          onPage={left ? onLeftSheet : onRightSheet}
+          onPageClick={() => {
+            clearSelection()
+            clearMarks()
+          }}
+          onFocus={left ? focusLeft : focusRight}
+          atRight={!left || !panes.split}
+        />
+      )
+    return (
+      <HarnessPane
+        ref={left ? leftPaneRef : rightPaneRef}
+        mode={mode}
+        doc={doc}
+        parts={parts}
+        theme={theme}
+        highlighted={left ? highlightedLeft : highlightedRight}
+        treatmentSelected={treatmentSel !== null}
+        selectedIds={selectedIds}
+        onSelectionChange={left ? onLeftSelection : onRightSelection}
+        onPaneClick={clearMarks}
+        spot={spot?.at}
+        onFocus={left ? focusLeft : focusRight}
+        focused={activeSide === side}
+      />
+    )
+  }
+
   return (
     <div className="app">
       <div className="app__body">
@@ -510,40 +581,11 @@ export function AppShell(): React.JSX.Element {
             onSearchParts={() => setLibraryDlg({ mode: 'browse' })}
             panes={panes}
             setPaneView={setPaneView}
+            circuit={circuit}
           />
-          <HarnessPane
-            ref={leftPaneRef}
-            mode={panes.left}
-            doc={doc}
-            parts={parts}
-            theme={theme}
-            highlighted={highlightedLeft}
-            treatmentSelected={treatmentSel !== null}
-            selectedIds={selectedIds}
-            onSelectionChange={onLeftSelection}
-            onPaneClick={clearMarks}
-            spot={spot?.at}
-            onFocus={focusLeft}
-            focused={activeSide === 'left'}
-          />
+          {pane('left')}
           {panes.split && <div className="app__divider" />}
-          {panes.split && (
-            <HarnessPane
-              ref={rightPaneRef}
-              mode={panes.right}
-              doc={doc}
-              parts={parts}
-              theme={theme}
-              highlighted={highlightedRight}
-              treatmentSelected={treatmentSel !== null}
-              selectedIds={selectedIds}
-              onSelectionChange={onRightSelection}
-              onPaneClick={clearMarks}
-              spot={spot?.at}
-              onFocus={focusRight}
-              focused={activeSide === 'right'}
-            />
-          )}
+          {panes.split && pane('right')}
           <BottomBar
             doc={doc}
             findings={visibleFindings}
@@ -557,11 +599,12 @@ export function AppShell(): React.JSX.Element {
             onExport={() => setExportDlg(true)}
             onAdd={(kind) => activePane()?.addAtCenter(kind)}
             onAddFromLibrary={() => setLibraryDlg({ mode: 'browse' })}
+            readOnly={activeView === 'circuit'}
           />
         </div>
         <PropertiesPanel
           selection={selection}
-          viewMode={activeView}
+          viewMode={activeView === 'formboard' ? 'formboard' : 'schematic'}
           theme={theme}
           parts={parts}
           library={library}
@@ -600,13 +643,24 @@ export function AppShell(): React.JSX.Element {
           }}
         />
       )}
+      {newDlg && (
+        <NewDialog
+          onClose={closeNewDlg}
+          onChoose={(type) => {
+            closeNewDlg()
+            newDoc(type)
+          }}
+        />
+      )}
       {libraryDlg && (
         <LibraryDialog
           state={libraryDlg}
           library={library}
           parts={parts}
           onClose={() => setLibraryDlg(null)}
+          canPlace={panes.left !== 'circuit' || (panes.split && panes.right !== 'circuit')}
           onPlace={(part, count) => {
+            const side = canvasSide()
             const pos = addDropPos()
             const id =
               part.kind === 'connector'
@@ -616,7 +670,11 @@ export function AppShell(): React.JSX.Element {
                   : part.kind === 'splice'
                     ? addSpliceFromPart(pos, part, count)
                     : null
-            if (id) activePane()?.selectById(id)
+            if (id && side) {
+              // Only the focused pane's selection is believed.
+              focusPane(side)
+              paneAt(side)?.selectById(id)
+            }
             setLibraryDlg(null)
           }}
         />
