@@ -204,6 +204,17 @@ function railHint(doc: HarnessDocument): string {
   return `No rails are named.${list ? ` Likely rails: ${list}.` : ''}`
 }
 
+/**
+ * Why Generate must wait, or null. A folder that is set but has no records is one
+ * that is not mounted or not listed yet: every device would become a plain box, and
+ * stay one when the folder is back. With no folder set, boxes are what the user gets.
+ */
+export function generateBlocked(library: { dir: string | null; parts: readonly unknown[] }): string | null {
+  return library.dir && !library.parts.length
+    ? 'The parts library folder is empty or not loaded yet, so symbols are unknown.'
+    : null
+}
+
 export function planGenerate(doc: HarnessDocument, units: CircuitUnits): CircuitEdit {
   const stored = doc.circuit?.placements ?? []
   const partNumber = new Map(doc.connectors.map((c) => [c.id, c.housing?.partNumber]))

@@ -224,7 +224,6 @@ describe('a PLC schematic', () => {
 
 describe('the parts library folder that is set', () => {
   const { parts } = circuitFixture()
-  const names = parts.filter((p) => p.kind === 'connector').map((p) => p.partNumber)
   let tmp: string
   let dir: string
   /** The library as the app lists it: `listLibrary` on main's own handlers. */
@@ -287,8 +286,11 @@ describe('the parts library folder that is set', () => {
       rmSync(dir, { recursive: true, force: true })
       await make()
       openUnlaid()
-      const { summary } = ok(await call('apply_ops', { ops: batch }, onDisk()))
-      for (const pn of names) expect(summary.at(-1)).toContain(`(${pn})`)
+      await refused(
+        batch,
+        'op #3 (circuit-generate): The parts library folder is empty or not loaded yet, so symbols are unknown.'
+      )
+      ok(await call('apply_ops', { ops: batch.slice(0, -1) }, onDisk()))
       expect(ok(await call('get_document', {}, onDisk()))).not.toHaveProperty('notes')
       const c = ok(await call('check', {}, onDisk()))
       expect(c.incompleteParts).toContainEqual({ partNumber: 'EX-PLC', reasons: ['EX-PLC: not in library'] })

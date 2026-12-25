@@ -1075,6 +1075,18 @@ describe('PLC schematic operations', () => {
     })
   })
 
+  it('does not generate from a library folder without records, but still does the other ops', async () => {
+    write(unlaid())
+    lib = await makeLibrary(join(tmp, 'empty'), [], [])
+    expect(await refusal({ op: 'circuit-generate' })).toEqual([
+      'The parts library folder is empty or not loaded yet, so symbols are unknown.'
+    ])
+    expect((await docOnDisk()).circuit).toBeUndefined()
+    expect(summaryOf(await edit([...setUp.slice(0, -1), { op: 'circuit-place', unit: 'K1', sheet: 1, column: 0, row: 0 }]))).toContain(
+      'Placed K1.device on sheet 1 (new), column 0, row 0.'
+    )
+  })
+
   it('accepts every unit name in the findings', async () => {
     laid((d) => {
       d.circuit!.placements = d.circuit!.placements.filter((p) => p.unit !== 'coil' && p.unit !== 'shield:a')

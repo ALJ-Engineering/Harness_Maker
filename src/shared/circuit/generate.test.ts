@@ -5,7 +5,7 @@ import { pruneCircuitLayout } from '../model/circuitLayout'
 import { LibraryCatalog } from '../parts/catalog'
 import { newLibraryPart, refOf } from '../parts/librarySchema'
 import { circuitFixture } from './fixture'
-import { planGenerate } from './generate'
+import { generateBlocked, planGenerate } from './generate'
 import { planPlace, planSheet, planUnplace, type CircuitEdit } from './edit'
 import { resolveUnits, type CircuitCatalog } from './units'
 import { classifyWires } from './wires'
@@ -402,5 +402,19 @@ describe('planGenerate', () => {
     const done = run(doc, generate(doc, new LibraryCatalog([])))
     expect(titles(done)).toEqual(['Other', 'Other'])
     expect(cells(done, new LibraryCatalog([]))).toMatchObject({ 'H10.device': '1.9 r0', 'H11.device': '2.0 r0' })
+  })
+})
+
+describe('generateBlocked', () => {
+  const { parts } = circuitFixture()
+  const reason = 'The parts library folder is empty or not loaded yet, so symbols are unknown.'
+
+  it('stops Generate while the folder that is set has no records', () => {
+    expect(generateBlocked({ dir: '/lib', parts: [] })).toBe(reason)
+    expect(generateBlocked({ dir: '/lib', parts })).toBeNull()
+  })
+
+  it('lets it draw plain boxes when no folder is set', () => {
+    expect(generateBlocked({ dir: null, parts: [] })).toBeNull()
   })
 })

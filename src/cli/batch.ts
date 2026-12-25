@@ -14,7 +14,7 @@ import {
   unitName,
   type CircuitEdit
 } from '@shared/circuit/edit'
-import { planGenerate } from '@shared/circuit/generate'
+import { generateBlocked, planGenerate } from '@shared/circuit/generate'
 import { resolveUnits, type CircuitUnits } from '@shared/circuit/units'
 import { effectivePlacements } from '@shared/circuit/wires'
 import { refOf, type LibraryPart, type PartKind } from '@shared/parts/librarySchema'
@@ -148,7 +148,7 @@ class Batch {
       case 'rail':
         return this.rail(op)
       case 'circuit-generate':
-        return this.circuit((d) => planGenerate(d, resolveUnits(d, this.lib.catalog)))
+        return this.circuitGenerate()
       case 'circuit-place':
         return this.circuitPlace(op)
       case 'circuit-unplace':
@@ -666,6 +666,12 @@ class Batch {
     if (errors.length) return errors
     const spliceIds = found.flatMap((r) => ('spliceId' in r ? [r.spliceId] : []))
     return this.circuit((d) => planRail(d, { name: op.name, side: op.side, spliceIds }))
+  }
+
+  private circuitGenerate(): string[] {
+    const { dir, catalog } = this.lib
+    const blocked = generateBlocked({ dir, parts: catalog.parts })
+    return blocked ? [blocked] : this.circuit((d) => planGenerate(d, resolveUnits(d, catalog)))
   }
 
   private circuitPlace(op: Extract<Op, { op: 'circuit-place' }>): string[] {
