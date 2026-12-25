@@ -8,6 +8,8 @@ import {
   spanLengthMm,
   bundleLengthMm,
   effectiveSegmentLengthMm,
+  manufacturingSegmentLengthMm,
+  spanPieceLengthsMm,
   segmentLengthBroken
 } from './geometry'
 import { emptyDocument, demoDocument } from './document'
@@ -359,5 +361,57 @@ describe('typed segment length', () => {
     expect(spanLengthMm(d, { segmentIds: ['seg1'] })).toBe(1000)
     expect(spanLengthMm(d, { segmentIds: ['seg1'], startFraction: 0.25, endFraction: 0.75 })).toBeCloseTo(500)
     expect(bundleLengthMm(d, { id: 'b', wireIds: ['w1'], segmentIds: ['seg1'] } as never)).toBe(1000)
+  })
+})
+
+describe('typed lengths only (drawing type circuit)', () => {
+  /** One routed wire over two segments, drawn 100 and 50 mm. */
+  function twoLimbs(): HarnessDocument {
+    const d = routedDoc()
+    d.placements = [
+      { refId: 'c1', pos: { x: 0, y: 0 } },
+      { refId: 'c2', pos: { x: 150, y: 0 } }
+    ]
+    d.branchPoints = [{ id: 'b1', pos: { x: 100, y: 0 } }]
+    d.segments = [
+      { id: 'seg1', from: { type: 'body', refId: 'c1' }, to: { type: 'branch', branchId: 'b1' } },
+      { id: 'seg2', from: { type: 'branch', branchId: 'b1' }, to: { type: 'body', refId: 'c2' } }
+    ]
+    d.wireRoutes = [{ wireId: 'w1', path: ['seg1', 'seg2'] }]
+    return d
+  }
+  const circuit = (...typed: number[]): HarnessDocument => {
+    const d = twoLimbs()
+    d.drawing.type = 'circuit'
+    typed.forEach((mm, i) => (d.segments[i].specifiedLengthMm = mm))
+    return d
+  }
+  const span = { segmentIds: ['seg1', 'seg2'] }
+
+  it('a formboard project reports the drawn lengths', () => {
+    expect(wireLength(twoLimbs(), 'w1').mm).toBe(150)
+    expect(manufacturingSegmentLengthMm(twoLimbs(), 'seg1')).toBe(100)
+  })
+  it('a circuit project with nothing typed reports unknown', () => {
+    const d = circuit()
+    expect(wireLength(d, 'w1')).toEqual({ mm: null, source: 'unknown' })
+    expect(manufacturingSegmentLengthMm(d, 'seg1')).toBeNull()
+    expect(spanLengthMm(d, span)).toBeNull()
+    expect(spanPieceLengthsMm(d, span)).toEqual([null, null])
+  })
+  it('sums the typed segment lengths', () => {
+    expect(wireLength(circuit(120, 60), 'w1').mm).toBe(180)
+    expect(spanPieceLengthsMm(circuit(120, 60), span)).toEqual([120, 60])
+  })
+  it('is unknown when only one segment of the route is typed', () => {
+    expect(wireLength(circuit(120), 'w1').mm).toBeNull()
+  })
+  it('uses the wire’s own typed length', () => {
+    const d = circuit()
+    d.wires[0].specifiedLengthMm = 200
+    expect(wireLength(d, 'w1')).toEqual({ mm: 200, source: 'specified' })
+  })
+  it('leaves the drawn length of a segment alone', () => {
+    expect(effectiveSegmentLengthMm(circuit(), 'seg1')).toBe(100)
   })
 })

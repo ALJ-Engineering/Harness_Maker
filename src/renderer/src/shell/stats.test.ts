@@ -74,7 +74,7 @@ describe('docStats', () => {
     const core = doc.wires.find((w) => w.id === 'wire-1')!
     const coreLength = computeCutList(doc).find((r) => r.sourceId === 'wire-1')!.lengthMm!
     expect(coreLength).toBeGreaterThan(0)
-    const loose = docStats(doc).totalLengthMm
+    const loose = docStats(doc).totalLengthMm!
 
     // Make wire-1 a core of a cable with no specified jacket length.
     core.cableId = 'cab-1'
@@ -93,5 +93,20 @@ describe('docStats', () => {
     // while the core is still counted as a wire.
     expect(s.wires).toBe(doc.wires.length)
     expect(doc.wires.some((w) => w.id === 'wire-1')).toBe(true)
+  })
+})
+
+describe('docStats on a circuit project', () => {
+  it('has no total, rather than 0, when nothing is typed', () => {
+    const doc = demoDocument()
+    doc.drawing.type = 'circuit'
+    expect(docStats(doc).totalLengthMm).toBeNull()
+  })
+
+  it('totals what is typed', () => {
+    const doc = demoDocument()
+    doc.drawing.type = 'circuit'
+    doc.wires[0].specifiedLengthMm = 200
+    expect(docStats(doc).totalLengthMm).toBe(200)
   })
 })

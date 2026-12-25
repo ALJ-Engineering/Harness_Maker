@@ -418,3 +418,48 @@ describe('sleeving in the BOM and cut list', () => {
     ])
   })
 })
+
+describe('a circuit project in the tables', () => {
+  /** The demo as a circuit project, with a sleeve and loom tape on its first segment. */
+  function circuitDemo(): ReturnType<typeof demoDocument> {
+    const d = demoDocument()
+    d.drawing.type = 'circuit'
+    const segmentIds = [d.segments[0].id]
+    d.sleeving = [
+      { id: 'a', target: { type: 'wire', wireId: d.wires[0].id }, span: { segmentIds }, sleevingType: 'pvc' }
+    ]
+    d.bundles = [{ id: 'bn', memberWireIds: [], segmentIds, part: { partNumber: 'EX-TAPE' } }]
+    d.wires.forEach((w) => (w.spec = { partNumber: 'EX-WIRE' }))
+    return d
+  }
+
+  it('prints — for every wire, sleeve and tape length with nothing typed', () => {
+    const d = circuitDemo()
+    const wiring = wiringTable(d).rows.filter((r) => r.length !== 'with cable')
+    expect(wiring.length).toBeGreaterThan(0)
+    expect(wiring.every((r) => r.length === '—')).toBe(true)
+    const cut = cutlistTable(d).rows
+    expect(cut.some((r) => r.type === 'Sleeving')).toBe(true)
+    expect(cut.every((r) => r.length === '—')).toBe(true)
+    const bom = bomSheetTable(d).rows.filter((r) => ['Wire', 'Sleeving', 'Loom tape'].includes(String(r.type)))
+    expect(bom.map((r) => r.quantity)).toEqual(['—', '—', '—'])
+  })
+
+  it('marks a BOM line summing a typed and an untyped wire as partial', () => {
+    const d = circuitDemo()
+    const loose = d.wires.filter((w) => w.cableId == null)
+    d.wires = loose.slice(0, 2)
+    d.wires[0].specifiedLengthMm = 200
+    const line = bomSheetTable(d).rows.find((r) => r.partNumber === 'EX-WIRE')!
+    expect(line.quantity).toBe('≥ 200 mm')
+  })
+
+  it('leaves the CSV length empty rather than 0', () => {
+    const d = circuitDemo()
+    const [header, ...rows] = cutListToCsv(computeCutList(d)).trim().split('\n')
+    const col = header.split(',').indexOf('lengthMm')
+    const wireRows = rows.filter((r) => r.startsWith('W'))
+    expect(wireRows.length).toBeGreaterThan(0)
+    expect(wireRows.map((r) => r.split(',')[col])).toEqual(wireRows.map(() => ''))
+  })
+})

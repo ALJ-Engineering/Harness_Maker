@@ -113,7 +113,8 @@ function AddMenu({
 }
 
 /** Total cut length for the chip: metres past a metre, whole millimetres below. */
-function formatLength(mm: number): string {
+function formatLength(mm: number | null): string {
+  if (mm === null) return '—'
   return mm >= 1000 ? `${(mm / 1000).toFixed(2)} m` : `${Math.round(mm)} mm`
 }
 
