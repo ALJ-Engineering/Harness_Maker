@@ -115,8 +115,9 @@ potentials such as +24 V are splices, and connections are wires.
    devices to it.
 3. **Name the rails.** In the document properties, *Rails ▸ + Add*: a name, top or bottom, and the
    splices it is made of. A rail is drawn as a line across the sheets. A sheet has room for four at
-   the top and two at the bottom. Do this before you generate, because the rails decide how the
-   devices are arranged.
+   the top and two at the bottom. A splice of a rail needs one wire to something else; any other
+   splice needs two. Do this before you generate, because the rails decide how the devices are
+   arranged.
 4. **Generate.** It gives every wired device a place, on sheets for supply, safety, inputs, outputs
    and the rest. Press it again after adding devices: it adds the new ones and leaves the others where
    they are. *Clear layout…* takes everything off, to start over.
@@ -131,6 +132,10 @@ What to know:
 - **Symbols come from the parts library.** A device whose record has no `circuit` block is a plain
   box. A box with more than 60 terminals does not fit on a sheet and is not placed: give that
   record units.
+- **Symbols follow the cavities.** Rename a cavity in the parts library dialog, and it is renamed in
+  its symbol too. Remove one, and its symbol is removed with it; a box only loses that terminal. The
+  dialog says which symbols go before you save. The symbols themselves are written with
+  `library put` of the [command-line tool](#command-line-tool).
 - **Only typed lengths count.** Nobody arranges the formboard of such a project, so a length that is
   not typed, on the wire or on its limb, is a dash in the tables and an empty cell in the CSV.
 - **Wire numbers follow the order of the wires.** After removing a wire, print the whole set again.
@@ -215,7 +220,8 @@ In it, devices are connectors and potentials are splices.
 | `circuit-sheet`    | `sheet`, `title?`, `moveTo?`, `remove?: true` (an empty sheet)                    |
 
 A unit is written `K1.coil`, or `K1` for the whole device. A splice or free terminal is its
-designator, and a cable shield is `CBL1.shield:a`. `harness show` lists the units by these names.
+designator, and a cable shield is `CBL1.shield:a`. `harness show` lists the units by these names. The
+sheets and the checks write a shield as `CBL1 shield a`, which the operations take as well.
 A device's units come from the `circuit` block of its library record; without one it is a box,
 `K1.device`. The block stands in `connector` and maps the pins of each symbol to cavities:
 
