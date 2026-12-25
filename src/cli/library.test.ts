@@ -278,3 +278,42 @@ describe('libraryPut — final review I1/I2', () => {
     expect(files()).toEqual([])
   })
 })
+
+describe('libraryPut with a circuit block', () => {
+  const coil = { key: 'coil', symbol: 'coil', pins: { '1': 'A1', '2': 'A2' } }
+  const c1 = { key: 'c1', symbol: 'changeover', pins: { com: '11', nc: '12', no: '14' } }
+  const relay = (circuit: unknown): string => {
+    const p = conn()
+    p.connector = { cavities: ['A1', 'A2', '11', '12', '14'].map((position) => ({ position })) }
+    const raw = JSON.parse(serializeLibraryPart(p))
+    raw.connector.circuit = circuit
+    const f = join(tmp, 'relay.json')
+    writeFileSync(f, JSON.stringify(raw))
+    return f
+  }
+
+  it('accepts the design example and stores it', async () => {
+    const example = { role: 'other', units: [coil, c1] }
+    const r = await libraryPut(lib, relay(example), { datasheet: pdf() })
+    expect(r).toMatchObject({ ok: true, problems: [] })
+    expect((await readPart(lib, 'HSG-1'))?.connector?.circuit).toEqual(example)
+  })
+
+  it.each<[string, unknown, string]>([
+    ['a bad key', { units: [{ ...coil, key: 'a b' }] }, 'circuit unit #1: needs a key of letters, digits, _ or -'],
+    ['a reserved key', { units: [{ ...coil, key: 'rest' }] }, "circuit unit 'rest': the key is reserved"],
+    ['a duplicate key', { units: [coil, { ...c1, key: 'coil' }] }, "circuit unit 'coil': duplicate key"],
+    ['an unmapped pin', { units: [{ ...coil, pins: { '1': 'A1' } }] }, "circuit unit 'coil': pin '2' is not mapped"],
+    ['an unknown pin', { units: [{ ...coil, pins: { ...coil.pins, '3': '11' } }] }, "circuit unit 'coil': symbol 'coil' has no pin '3'"],
+    ['a missing cavity', { units: [{ ...c1, pins: { ...c1.pins, no: '15' } }] }, "circuit unit 'c1': no cavity '15'"],
+    ['a cavity used twice', { units: [coil, { ...c1, pins: { ...c1.pins, no: 'A1' } }] }, "circuit unit 'c1': cavity 'A1' is already used"],
+    ['an unknown symbol', { units: [{ ...coil, symbol: 'widget' }] }, "circuit unit 'coil': unknown symbol 'widget'"],
+    ['a box with no cavity', { units: [{ key: 'b', symbol: 'box' }] }, "circuit unit 'b': the box names no cavity"],
+    ['an unknown role', { role: 'nope', units: [coil] }, "circuit: unknown role 'nope'"],
+    ['units that is not a list', { role: 'other', units: {} }, 'circuit: units is not a list']
+  ])('refuses %s and writes nothing', async (_what, circuit, message) => {
+    const r = await libraryPut(lib, relay(circuit), { datasheet: pdf() })
+    expect(r).toMatchObject({ ok: false, problems: [`HSG-1: ${message}`] })
+    expect(files()).toEqual([])
+  })
+})

@@ -1028,7 +1028,8 @@ function ConnectorEditor({
                 : 'Save this connector as a library part'
           }
           onClick={() => {
-            const p = partFromConnector(conn)
+            // Over an existing record, keep what the harness does not hold.
+            const p = partFromConnector(conn, library.byPn.get(conn.housing?.partNumber ?? ''))
             if (p) onSaveToLibrary(p)
           }}
         >

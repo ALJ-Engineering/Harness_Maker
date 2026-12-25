@@ -7,6 +7,7 @@ import {
   ensureLibraryDirs, listParts, readPart, writePart, deletePart,
   datasheetPath, importDatasheet, removeDatasheet
 } from './partsLibrary'
+import { instantiateConnector, partFromConnector } from '../shared/parts/instantiate'
 import { newLibraryPart, type LibraryPart } from '../shared/parts/librarySchema'
 
 let dir: string
@@ -33,6 +34,22 @@ describe('parts', () => {
     await writePart(dir, housing)
     expect((await readdir(join(dir, 'parts'))).some((f) => f.endsWith('.tmp'))).toBe(false)
     await expect(writePart(dir, { ...housing, connector: { cavities: [{ position: '1' }, { position: '1' }] } })).rejects.toThrow(/duplicate/)
+  })
+  it('keeps a circuit block, also through a save from the harness', async () => {
+    const relay: LibraryPart = {
+      ...housing,
+      connector: {
+        cavities: [{ position: '1' }, { position: '2' }],
+        circuit: { role: 'output', units: [{ key: 'coil', role: 'safety', symbol: 'coil', pins: { '1': '1', '2': '2' } }] }
+      }
+    }
+    await writePart(dir, relay)
+    const stored = (await readPart(dir, '39-01/3045'))!
+    expect(stored.connector?.circuit).toEqual(relay.connector!.circuit)
+    let n = 0
+    const conn = { id: 'c', ...instantiateConnector(stored, 'X1', () => undefined, () => `id${++n}`) }
+    await writePart(dir, partFromConnector(conn, stored)!)
+    expect((await readPart(dir, '39-01/3045'))?.connector?.circuit).toEqual(relay.connector!.circuit)
   })
   it('overwriting the SAME part number at the same stem keeps working', async () => {
     await writePart(dir, housing)

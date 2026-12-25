@@ -6,7 +6,7 @@ import { readFile, writeFile, mkdtemp, realpath, rm } from 'fs/promises'
 import { existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve, sep } from 'path'
-import { parseLibraryPart, type LibraryPart } from '@shared/parts/librarySchema'
+import { circuitErrors, parseLibraryPart, type LibraryPart } from '@shared/parts/librarySchema'
 import { sanitisePartNumber } from '@shared/parts/images'
 import { LIBRARY_SUBDIRS } from '../main/settings'
 import {
@@ -147,6 +147,12 @@ export async function libraryPutText(dir: string, text: string, source: string, 
   if ('error' in parsed) return fail([`${source}: ${parsed.error}`])
   const part = parsed.part
   const pn = part.partNumber
+  // On the raw JSON: the lenient parser has already dropped whatever is wrong in the block.
+  if (part.connector) {
+    const block = (JSON.parse(text) as { connector: { circuit?: unknown } }).connector.circuit
+    const errors = circuitErrors(block, part.connector.cavities.map((c) => c.position))
+    if (errors.length > 0) return fail(errors.map((e) => `${pn}: ${e}`), pn)
+  }
   const stem = sanitisePartNumber(pn)
   const recordFile = await recordFileIn(dir, stem)
   if ('error' in recordFile) return fail([`${pn}: ${recordFile.error}`], pn)
