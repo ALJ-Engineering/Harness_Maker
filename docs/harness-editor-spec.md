@@ -183,7 +183,7 @@ not-to-scale sheet can reach the bench by mistake.
    landscape**, chosen in Document Properties; the plotter length field appears there too).
    The board — harness at true mm, per-connector/free-terminal **pinout tables**, part
    pictures, the **BOM summary block**, the optional **length-tolerance block** and the
-   **title block** (150 × 30 mm) — is drawn
+   **title block** (180 × 44 mm) — is drawn
    on that one sheet, clipped to its printable area; there are no tiles, overlap bands or
    registration marks. The info strip carries `Drawing` on the left and
    `1:1 — verify scale bar = 100 mm · Page N of M` on the right, above a **page-space 100 mm
@@ -203,12 +203,15 @@ Right-click a pinned block → *Reset position (auto-place)*.
 
 Every formboard text — connector / terminal / splice designators, run lengths (wire counts on bundles), sleeve callouts, twist lay lengths and label texts — can be dragged too. The move is stored as an offset from its auto position (`drawing.blocks.textOffsets`), so it follows its connector or run, prints exactly where it sits on the canvas, and gets a thin leader to its owner once it is more than 6 mm away. Right-click a moved text → *Reset position (auto-place)* or *Reset all text positions*. A plain click on a run length still types a new length.
 
-**Plan warnings are never printed.** `table-overlap:<id>`, `table-over-wire:<id>` and
-`title-block-over-content` and the **`outside-sheet:<kind>:<id>`** codes come out on `DrawingSetOutput.warnings` and surface where they can
-be acted on: a line in the export dialog, a `⚠ n` badge on the canvas sheet node, and — for `outside-sheet` — DRC findings (`ruleId: 'outside-sheet'`, warning; also reported by `harness check`), tested against each item's drawn extent (dot + designator, run + its length label, label text), not an anchor point. The page's
+**Plan warnings are never printed.** They surface where they can be acted on: DRC findings, the
+export dialog, a `⚠ n` badge on the canvas sheet node, `harness check` and `harness export-pdf`.
+There are two kinds. **`overlap`**: two printed things lie on each other (tables, pictures, BOM and
+tolerance blocks, title block, texts, connection points, wire runs). The finding names both; clicking
+it goes to the spot on the formboard and highlights them. The export dialog lists every overlap, also
+the dismissed ones, and the user goes back or exports anyway. Crossing wires are not an overlap; a
+wire lying along another is. **`outside-sheet`**: `ruleId: 'outside-sheet'`, warning, tested against each item's drawn extent (dot + designator, run + its length label, label text), not an anchor point. The page's
 info strip has no room for a warning band, and a warning on paper is a warning found too late.
-`title-block-over-content` is re-derived from the **final** geometry and reports anything
-under the title block, pinned or not.
+Overlaps are measured on the **final** geometry, pinned or not.
 
 Rendering goes through Electron `webContents.printToPDF` on a hidden `BrowserWindow`
 (bundled Chromium = identical mm→pt mapping on every OS, which is why Electron was chosen).

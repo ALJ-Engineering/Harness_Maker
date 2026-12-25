@@ -20,6 +20,8 @@ import { sheetMm, type Rect } from './sheet'
 import {
   computeFormboard,
   runLabel,
+  segmentRunText,
+  textKey,
   MIN_FONT,
   LABEL_FONT,
   BODY_DOT_R,
@@ -38,6 +40,10 @@ const A3 = sheetMm({ paper: 'A3', orientation: 'landscape' })
 const A4 = sheetMm({ paper: 'A4', orientation: 'landscape' })
 const inter = (a: { x: number; y: number; w: number; h: number }, b: typeof a): boolean =>
   a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+
+/** The plan's overlaps as `block:pinout:c1 segment:s1`. */
+const over = (p: BoardPlan): string[] =>
+  p.overlaps.map(({ a, b }) => `${a.ref.kind}:${a.ref.id} ${b.ref.kind}:${b.ref.id}`)
 
 /**
  * The demo harness carries no `PartRef`s at all, so its BOM is empty. This adds
@@ -219,7 +225,7 @@ describe('planBoard', () => {
     //
     // The DOT and its LABEL are deliberately kept OFF the title block (both sit
     // left of / above it) so that only the table can trigger
-    // `title-block-over-content` — otherwise the body clause would satisfy the
+    // the title block's overlap — otherwise the body clause would satisfy the
     // assertion and the block clause would never be exercised. The one segment
     // runs −x out of the dot, which is what makes the away side 'right' and so
     // sends the first-choice table onto the title block.
@@ -266,6 +272,9 @@ describe('planBoard', () => {
     expect(inter(bodyRect(body), tbRect)).toBe(false)
     expect(inter(bodyLabelRect(body), tbRect)).toBe(false)
 
+    // The document says the limb ends on this body, so the two may touch.
+    d.segments.push({ id: 'limb', from: { type: 'body', refId: id }, to: { type: 'body', refId: d.connectors[1].id } })
+
     // ── Pinned there: the plan warns rather than moving the user's block. ────
     d.drawing.blocks = { pinout: { [id]: firstChoice }, bom: { x: 0, y: 0 } }
     const pinned = planBoard(d, A1, layout)
@@ -274,7 +283,7 @@ describe('planBoard', () => {
     const tp = pinned.tables.find((t) => t.id === id)!
     expect(tp.pinned).toBe(true)
     expect(inter(tp.rect, pinned.titleBlockRect)).toBe(true)
-    expect(pinned.warnings).toContain('title-block-over-content')
+    expect(over(pinned)).toEqual([`block:pinout:${id} block:titleBlock`])
 
     // ── Unpinned: the title block is an obstacle from the start. ─────────────
     d.drawing.blocks = { bom: { x: 0, y: 0 } }
@@ -286,18 +295,17 @@ describe('planBoard', () => {
     // It did not take its first choice — the title block is an obstacle.
     expect(t.rect.x).not.toBeCloseTo(firstChoice.x, 6)
     expect(inter(t.rect, p.titleBlockRect)).toBe(false)
-    expect(p.warnings).not.toContain('title-block-over-content')
+    expect(over(p)).toEqual([])
   })
 
-  it('re-derives overlap warnings from final geometry', () => {
+  it('re-derives overlaps from final geometry', () => {
     const d = demoDocument()
     const [a, b] = d.connectors.map((c) => c.id)
     const auto = planBoard(d, A3)
     const ra = auto.tables.find((t) => t.id === a)!.rect
     d.drawing.blocks = { pinout: { [a]: { x: ra.x, y: ra.y }, [b]: { x: ra.x, y: ra.y } } }
     const p = planBoard(d, A3)
-    expect(p.warnings).toContain(`table-overlap:${a}`)
-    expect(p.warnings).toContain(`table-overlap:${b}`)
+    expect(over(p)).toContain(`block:pinout:${a} block:pinout:${b}`)
   })
 })
 
@@ -439,7 +447,7 @@ function firstChoice(): Rect {
 }
 
 describe('wire runs and run labels are obstacles', () => {
-  it('the fixture is sane: one sheet, one table, on the dot\'s away side, no warnings', () => {
+  it('the fixture is sane: one sheet, one table, on the dot\'s away side, nothing to report', () => {
     const d = wireDoc()
     const p = planBoard(d, A1, wireLayout([]))
     // c2 HAS pinout rows but no body — the `sizedPinouts` no-body branch: rows,
@@ -451,6 +459,7 @@ describe('wire runs and run labels are obstacles', () => {
     expect(t.rect.x).toBeCloseTo(BODY.x - BODY_DOT_R - TABLE_GAP - t.rect.w, 6)
     expect(t.rect.y).toBeCloseTo(BODY.y - t.rect.h / 2, 6)
     expect(p.warnings).toEqual([])
+    expect(over(p)).toEqual([])
   })
 
   it('an UNPINNED table whose first choice lies on a wire run is placed elsewhere', () => {
@@ -467,6 +476,7 @@ describe('wire runs and run labels are obstacles', () => {
     // And where it landed is genuinely clear of the run, at WIRE_CLEARANCE.
     expect(segHitsRect(r, inflate(t.rect, WIRE_CLEARANCE))).toBe(false)
     expect(p.warnings).toEqual([])
+    expect(over(p)).toEqual([])
   })
 
   it('a PINNED table sitting on a wire run is warned about, not moved', () => {
@@ -481,7 +491,7 @@ describe('wire runs and run labels are obstacles', () => {
     expect(t.pinned).toBe(true)
     expect(t.rect.x).toBe(first.x)
     expect(t.rect.y).toBe(first.y)
-    expect(p.warnings).toContain('table-over-wire:c1')
+    expect(over(p)).toEqual([`block:pinout:c1 segment:${r.id}`])
   })
 
   it('a run LABEL is an obstacle in its own right, even when the run itself misses', () => {
@@ -506,7 +516,12 @@ describe('wire runs and run labels are obstacles', () => {
       ...pinnedDoc.drawing.blocks,
       pinout: { c1: { x: first.x, y: first.y } }
     }
-    expect(planBoard(pinnedDoc, A1, wireLayout([r])).warnings).toContain('table-over-wire:c1')
+    // (3 mm further up, so that it is the glyphs that are covered and not the air above them.)
+    const box = { ...lr, y: lr.y - 3 }
+    const texts: FbLayout['texts'] = [
+      { key: textKey.length(r.id), kind: 'length', text: segmentRunText(r), box, autoBox: box, align: 'middle', baseline: MIN_FONT * 1.05, fontMm: MIN_FONT }
+    ]
+    expect(over(planBoard(pinnedDoc, A1, { ...wireLayout([r]), texts }))).toEqual([`block:pinout:c1 text:${textKey.length(r.id)}`])
 
     // Unpinned → moved off it.
     const p = planBoard(wireDoc(), A1, wireLayout([r]))
@@ -840,7 +855,7 @@ describe('picture blocks', () => {
     expect(pic.caption).toBe(d.connectors[0].designator)
     for (const t of p.tables) expect(inter(pic.rect, t.rect)).toBe(false)
     expect(p.bodiesWithoutPicture).not.toContain(pic.id)
-    expect(p.warnings.filter((w) => w.endsWith(`:${pic.id}`) && w.startsWith('table-'))).toEqual([])
+    expect(over(p).filter((o) => o.includes(`picture:${pic.id}`))).toEqual([])
   })
 
   it('captions a terminal picture with its designator and a splice picture with its designator', () => {
@@ -943,6 +958,7 @@ describe('planBoard — length-tolerance block', () => {
     expect(t.rect.y + t.rect.h + TABLE_GAP).toBeCloseTo(p.titleBlockRect.y, 6)
     for (const b of [...p.tables, ...p.pictures, p.bom]) expect(inter(t.rect, b.rect)).toBe(false)
     expect(p.warnings).toEqual(planBoard(demoDocument(), A1).warnings)
+    expect(over(p)).toEqual([])
   })
 
   it('moves on to beside the BOM block when the spot above the title block is taken', () => {
@@ -953,6 +969,7 @@ describe('planBoard — length-tolerance block', () => {
     expect(t.rect.y).toBeCloseTo(p.bom.rect.y, 6)
     for (const b of [...p.tables, ...p.pictures, p.bom]) expect(inter(t.rect, b.rect)).toBe(false)
     expect(p.warnings).toEqual(planBoard(demoDocument(), A3).warnings)
+    expect(over(p)).toEqual([])
   })
 
   it('a pinned block is taken verbatim, and is flagged once it is off the sheet', () => {
@@ -962,7 +979,7 @@ describe('planBoard — length-tolerance block', () => {
     expect(p.tolerance!.pinned).toBe(true)
     expect(p.tolerance!.rect).toMatchObject({ x: -5000, y: -5000 })
     expect(p.warnings).toContain('outside-sheet:block:tolerance:tolerance')
-    expect(p.warnings.filter((w) => w.startsWith('table-'))).toEqual([])
+    expect(over(p)).toEqual([])
   })
 })
 
@@ -977,11 +994,10 @@ describe('planBoard — sleeve callouts', () => {
     d.sleeving = [{ id: 'sl', target: { type: 'wire', wireId: wire }, span: { segmentIds: [seg.id] }, sleevingType: 'heatshrink' }]
     const rect = computeFormboard(d).treatments[0].callouts![0].rect
     d.drawing.blocks = { pinout: { [c1]: { x: rect.x, y: rect.y } } }
-    expect(planBoard(d, sheetMm(d.drawing.sheet)).warnings).toContain(`table-over-wire:${c1}`)
+    expect(over(planBoard(d, sheetMm(d.drawing.sheet)))).toContain(`block:pinout:${c1} text:${textKey.sleeve('sl', 0)}`)
     // Without the sleeve that same spot is only flagged if it was already on a run.
     const noSleeve = { ...d, sleeving: [] }
-    const pinnedBare = planBoard(noSleeve, sheetMm(d.drawing.sheet)).warnings.includes(`table-over-wire:${c1}`)
-    expect(pinnedBare).toBe(false)
-    expect(bare.warnings).not.toContain(`table-over-wire:${c1}`)
+    expect(over(planBoard(noSleeve, sheetMm(d.drawing.sheet)))).toEqual([])
+    expect(over(bare)).toEqual([])
   })
 })

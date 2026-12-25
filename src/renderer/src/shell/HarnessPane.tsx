@@ -28,6 +28,7 @@ import {
   type NodeTypes
 } from '@xyflow/react'
 import type { HarnessDocument } from '@shared/model/schema'
+import type { Rect } from '@shared/print/sheet'
 import { computeFormboard } from '@shared/model/formboard'
 import { incidentSegments, isSelfLoopSegment } from '@shared/model/topology'
 import { primaryPartNumber } from '@shared/model/bodyParts'
@@ -60,6 +61,9 @@ const edgeTypes: EdgeTypes = HARNESS_EDGE_TYPES
  * on empty board is not silently claimed by a distant connector.
  */
 const IMAGE_DROP_MM = 8
+
+/** Least width and height (mm) `reveal` brings into view, so a small spot is seen among its neighbours. */
+const REVEAL_MM = 120
 
 /** Kinds of element the user can add from the toolbar / context menu. */
 export type AddKind = 'connector' | 'terminal' | 'splice'
@@ -117,8 +121,10 @@ export interface HarnessPaneProps {
    * face value would clear the selection in the pane that CAN draw it.
    */
   onSelectionChange: (sel: Selection) => void
-  /** A click on empty canvas; the shell drops its treatment selection. */
+  /** A click on empty canvas; the shell drops its treatment selection and its spot. */
   onPaneClick: () => void
+  /** A spot on the drawing to mark (model mm), on the formboard only: where a clicked finding is. */
+  spot?: Rect
   /**
    * A pointer went down anywhere in this pane. The shell makes it the focused
    * pane: toolbar/library adds drop into it, and it is the preferred target of a
@@ -149,6 +155,8 @@ export interface HarnessPaneHandle {
   selectById(id: string): void
   /** Add a blank body at the centre of this pane's viewport and select it. */
   addAtCenter(kind: AddKind): void
+  /** Bring a rect of the formboard (model mm) into view, with room around it. */
+  reveal(at: Rect): void
 }
 
 /**
@@ -183,6 +191,7 @@ function HarnessPaneInner({
   selectedIds,
   onSelectionChange,
   onPaneClick,
+  spot,
   onFocus,
   focused,
   handleRef
@@ -207,7 +216,7 @@ function HarnessPaneInner({
   const rotatePicture = useHarnessStore((s) => s.rotatePicture)
   const flipPicture = useHarnessStore((s) => s.flipPicture)
 
-  const { screenToFlowPosition } = useReactFlow()
+  const { screenToFlowPosition, fitBounds } = useReactFlow()
 
   // React Flow owns the *view* state (selection, hover, live drag). It is
   // re-seeded from the document whenever the document changes (open, undo,
@@ -547,9 +556,18 @@ function HarnessPaneInner({
       selectById: (id) => {
         pendingSelectRef.current = id
       },
-      addAtCenter: (kind) => addAt(kind, canvasCenterScreenPt())
+      addAtCenter: (kind) => addAt(kind, canvasCenterScreenPt()),
+      reveal: (at) => {
+        // Twice the spot: the panels float over both sides of the canvas.
+        const width = Math.max(at.w * 2, REVEAL_MM)
+        const height = Math.max(at.h * 2, REVEAL_MM)
+        void fitBounds(
+          { x: at.x + at.w / 2 - width / 2, y: at.y + at.h / 2 - height / 2, width, height },
+          { duration: 300 }
+        )
+      }
     }),
-    [screenToFlowPosition, canvasCenterScreenPt, addAt]
+    [screenToFlowPosition, canvasCenterScreenPt, addAt, fitBounds]
   )
 
   return (
@@ -774,6 +792,11 @@ function HarnessPaneInner({
         {gridVisible && <Background gap={gridMm} />}
         <Controls />
         <MiniMap pannable zoomable />
+        {spot && mode === 'formboard' && (
+          <ViewportPortal>
+            <div className="fb-spot" style={{ left: spot.x, top: spot.y, width: spot.w, height: spot.h }} />
+          </ViewportPortal>
+        )}
         {tableLeader && (
           <ViewportPortal>
             <svg className="table-leader" style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>

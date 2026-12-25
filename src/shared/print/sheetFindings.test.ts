@@ -4,7 +4,7 @@ import { computeFormboard } from '@shared/model/formboard'
 import type { HarnessDocument } from '@shared/model/schema'
 import { planBoard } from './board'
 import { sheetMm } from './sheet'
-import { outsideSheetFindings } from './sheetFindings'
+import { boardFindings, outsideSheetFindings, overlapFindings } from './sheetFindings'
 
 /** The demo plus a splice, a cable placement, a branch point and a label to name. */
 function fixture(): HarnessDocument {
@@ -66,7 +66,7 @@ describe('outsideSheetFindings', () => {
 
   it('ignores every other plan warning', () => {
     expect(
-      outsideSheetFindings(['table-overlap:conn-x1', 'title-block-over-content', 'table-over-wire:x'], fixture())
+      outsideSheetFindings(['something-else', 'another:conn-x1'], fixture())
     ).toEqual([])
   })
 
@@ -86,5 +86,37 @@ describe('outsideSheetFindings', () => {
     const msgs = outsideSheetFindings(plan.warnings, doc).map((x) => x.message)
     expect(msgs).toContain('X2 is outside the drawing sheet')
     expect(msgs).toContain('Segment X1–X2 is outside the drawing sheet')
+  })
+})
+
+describe('overlapFindings', () => {
+  it('is one warning per overlap, naming both things and where it is', () => {
+    const at = { x: 1, y: 2, w: 3, h: 4 }
+    const a = { ref: { kind: 'block', id: 'pinout:conn-x1' }, name: 'pinout table for X1' } as const
+    const b = { ref: { kind: 'segment', id: 'seg-1' }, name: 'segment X1–X2' } as const
+    expect(overlapFindings([{ a, b, at }])).toEqual([
+      {
+        ruleId: 'overlap',
+        severity: 'warning',
+        message: 'Pinout table for X1 overlaps segment X1–X2',
+        refs: [a.ref, b.ref],
+        at
+      }
+    ])
+  })
+})
+
+describe('boardFindings', () => {
+  it('is everything the plan has to say: what is off the sheet, then what overlaps', () => {
+    const doc = demoDocument()
+    doc.drawing.sheetOrigin = { x: 0, y: 20 }
+    doc.drawing.blocks = { pinout: { 'conn-x1': { x: 340, y: 50 } } }
+    doc.placements.find((p) => p.refId === 'ft-bplus')!.pos.x += 1000
+    const f = boardFindings(planBoard(doc, sheetMm(doc.drawing.sheet)), doc)
+    expect(f.map((x) => x.message)).toEqual(
+      expect.arrayContaining(['T1 is outside the drawing sheet', 'Pinout table for X1 overlaps X2'])
+    )
+    const rules = f.map((x) => x.ruleId)
+    expect(rules).toEqual([...rules].sort((x, y) => (x === y ? 0 : x === 'outside-sheet' ? -1 : 1)))
   })
 })

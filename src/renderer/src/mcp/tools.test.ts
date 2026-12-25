@@ -40,6 +40,7 @@ let saved: { path: string; text: string }[]
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
   return {
     library: async () => LIB,
+    images: () => ({}),
     placeAt: () => ({ x: 100, y: 50 }),
     select: (ref) => (selected.push(ref), true),
     save: async (path, text) => (saved.push({ path, text }), path),
@@ -180,6 +181,20 @@ describe('reads', () => {
     const noLib = ok(await call('check', {}, ctx({ library: async () => null })))
     expect(noLib.incompleteParts).toBeNull()
     expect(noLib.notes[0]).toMatch(/no parts library folder/)
+  })
+})
+
+describe('check, on how the drawing prints', () => {
+  it('reports what overlaps, the pictures the canvas shows included', async () => {
+    ok(await call('apply_ops', { ops: twoWired }))
+    ok(await call('edit_layout', { ops: [{ op: 'move', node: 'X1', x: 50, y: 50 }, { op: 'move', node: 'X2', x: 350, y: 50 }] }))
+    const x1 = s().doc.connectors[0].id
+    s().setBlockPos({ kind: 'picture', id: x1, pos: { x: 180, y: 35 } })
+    const messages = async (c: ToolContext): Promise<string[]> =>
+      ok(await call('check', {}, c)).findings.map((f: { message: string }) => f.message)
+    expect(await messages(ctx())).not.toContain('Picture of X1 overlaps segment X1–X2')
+    const images = () => ({ 'HSG-4': { href: 'x', pxW: 100, pxH: 100 } })
+    expect(await messages(ctx({ images }))).toContain('Picture of X1 overlaps segment X1–X2')
   })
 })
 

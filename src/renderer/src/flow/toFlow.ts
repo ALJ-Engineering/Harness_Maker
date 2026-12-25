@@ -5,6 +5,7 @@ import { strokeForColor } from '@shared/model/colors'
 import { describeEndpoint, endpointNodeId } from '@shared/model/describe'
 import { endpointHandleId, parseHandleId, sameEndpoint, type HandleSide } from '@shared/model/endpoints'
 import { sortedCavities } from '@shared/model/anchors'
+import type { BoardOverlap } from '@shared/print/overlaps'
 import { wireHandles } from './wireSides'
 
 // Re-exported so existing renderer imports (`./toFlow`) keep working after these
@@ -64,8 +65,9 @@ export interface SheetNodeData extends Record<string, unknown> {
   printable: { w: number; h: number }
   /** Title block SVG, drawn at (x, y) relative to the node origin (contentOrigin). */
   titleBlock: { x: number; y: number; svg: string }
-  /** `planBoard` warning codes, surfaced as a badge. */
+  /** `BoardPlan.warnings` and `.overlaps`, surfaced as a badge. */
   warnings: string[]
+  overlaps: BoardOverlap[]
 }
 
 export interface BlockNodeData extends Record<string, unknown> {
@@ -81,6 +83,8 @@ export interface BlockNodeData extends Record<string, unknown> {
   svg: string
   /** True when the position came from `doc.drawing.blocks` (user-dragged). */
   pinned: boolean
+  /** One of the two things in the overlap finding being shown. */
+  highlighted?: boolean
 }
 
 export interface TreatmentsNodeData extends Record<string, unknown> {
@@ -111,6 +115,8 @@ export interface FormboardTextData extends Record<string, unknown> {
   freeLabelId?: string
   /** Baseline below the box top (mm) — a free label's `pos` is the box's baseline start. */
   baseline: number
+  /** One of the two things in the overlap finding being shown. */
+  highlighted?: boolean
 }
 
 /** Leaders of moved texts: one inert node like `__treatments`. */

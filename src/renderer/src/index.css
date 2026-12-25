@@ -1074,6 +1074,18 @@ textarea.pf__input {
   cursor: grabbing;
   outline-color: #1976d2;
 }
+/* One of the two things in the overlap finding being shown (as .node--branch-hl). */
+.node--fb-text-hl {
+  outline: 0.8px solid rgba(251, 140, 0, 0.8);
+}
+/* Where that overlap is. Drawn in flow mm via ViewportPortal, over the blocks. */
+.fb-spot {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  background: rgba(211, 47, 47, 0.25);
+  outline: 0.6px solid #d32f2f;
+}
 
 .node--label {
   /* Live marker: a white dot the size of a branch point, sitting ON the wire.
@@ -1399,6 +1411,29 @@ textarea.pf__input {
   padding: 6px 8px;
   font-size: 12px;
 }
+/* The overlaps, each a link to its place on the formboard. */
+.modal__list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 200px;
+  max-width: 520px;
+  overflow-y: auto;
+}
+.modal__link {
+  display: block;
+  width: 100%;
+  padding: 3px 0;
+  border: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.modal__link:hover {
+  text-decoration: underline;
+}
 /* Informational note (n bodies have no picture) — not a warning, so it reads
    quieter than `.modal__warn` sitting right above it. */
 .modal__info {
@@ -1577,6 +1612,9 @@ textarea.pf__input {
 }
 .node--block-selected {
   outline: 2px solid #1976d2;
+}
+.node--block-hl {
+  outline: 1.5px solid rgba(251, 140, 0, 0.8);
 }
 
 /* Leader from a pinout table to its parent connector, shown only while the

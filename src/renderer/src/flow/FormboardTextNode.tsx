@@ -25,7 +25,7 @@ export function FormboardTextNode({ data, dragging }: NodeProps<Node<FormboardTe
   }
   return (
     <div
-      className={`node--fb-text${data.moved ? ' node--fb-text-moved' : ''}${dragging ? ' node--fb-text-dragging' : ''}`}
+      className={`node--fb-text${data.moved ? ' node--fb-text-moved' : ''}${dragging ? ' node--fb-text-dragging' : ''}${data.highlighted ? ' node--fb-text-hl' : ''}`}
       style={{ width: data.w, height: data.h }}
       title={
         (data.moved ? 'Moved — drag to move, right-click to reset' : 'Drag to move') +

@@ -20,7 +20,7 @@ import type { BlockNodeData } from './toFlow'
 export function BlockNode({ data, selected }: NodeProps<Node<BlockNodeData>>): React.JSX.Element {
   return (
     <div
-      className={`node--block${data.pinned ? ' node--block-pinned' : ''}${selected ? ' node--block-selected' : ''}`}
+      className={`node--block${data.pinned ? ' node--block-pinned' : ''}${selected ? ' node--block-selected' : ''}${data.highlighted ? ' node--block-hl' : ''}`}
       style={{ width: data.w, height: data.h }}
       title={data.pinned ? 'Pinned — right-click to reset' : 'Auto-placed — drag to pin'}
     >

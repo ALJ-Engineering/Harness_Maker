@@ -73,6 +73,8 @@ export interface FbSegment {
 export interface FbTreatment {
   kind: 'sleeving' | 'twist'
   points: Vec2[]
+  /** The span's segments: `points[i]` → `points[i + 1]` runs along `segmentIds[i]`. */
+  segmentIds: Id[]
   layLengthMm?: number
   /**
    * Sleeving only: one callout per cut piece (per segment), e.g.
@@ -338,6 +340,8 @@ export function computeFormboard(
     }
 
   const segments: FbSegment[] = []
+  /** Auto boxes of the texts under a run's midpoint: bundle lengths, then twists. */
+  const underRun: FbRect[] = []
   for (const seg of doc.segments) {
     const a = anchorOf(seg.from)
     const b = anchorOf(seg.to)
@@ -381,15 +385,17 @@ export function computeFormboard(
     if (bundleLength) {
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
       const w = estTextWidthMm(bundleLength, MIN_FONT)
+      const rect = { x: mid.x - w / 2, y: mid.y + 1.5, w, h: SMALL_BOX_H }
       pushText(
         {
           key: textKey.bundleLength(seg.id), kind: 'length', text: bundleLength, align: 'middle',
           baseline: SMALL_BASELINE, fontMm: MIN_FONT,
           ...(seg2.broken ? { fill: '#d32f2f' } : {})
         },
-        { x: mid.x - w / 2, y: mid.y + 1.5, w, h: SMALL_BOX_H },
+        rect,
         (box) => nearestOnPolyline([a, b], centre(box))
       )
+      underRun.push(rect)
     }
   }
 
@@ -428,8 +434,8 @@ export function computeFormboard(
     return pts
   }
   const treatments: FbTreatment[] = []
-  const callouts: { x: number; y: number; w: number; h: number }[] = []
-  const overlaps = (a: (typeof callouts)[number], b: (typeof callouts)[number]): boolean =>
+  const callouts: FbRect[] = []
+  const overlaps = (a: FbRect, b: FbRect): boolean =>
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
   const pieces = sleevePieces(doc)
   for (const s of doc.sleeving) {
@@ -456,22 +462,25 @@ export function computeFormboard(
       )
       return { text, rect: { ...rect, x: rect.x + off.x, y: rect.y + off.y } }
     })
-    treatments.push({ kind: 'sleeving', points: p, callouts: pieceCallouts, ...(s.color ? { color: s.color } : {}) })
+    treatments.push({ kind: 'sleeving', points: p, segmentIds: s.span.segmentIds, callouts: pieceCallouts, ...(s.color ? { color: s.color } : {}) })
   }
   for (const t of doc.twists) {
     const p = spanPoints(t.span)
     if (!p) continue
-    treatments.push({ kind: 'twist', points: p, layLengthMm: t.layLengthMm })
+    treatments.push({ kind: 'twist', points: p, segmentIds: t.span.segmentIds, layLengthMm: t.layLengthMm })
     if (t.layLengthMm != null) {
       // Centred over the span's two ends, BELOW the run: above it, at the
       // midpoint, sits the bundle's wire count, and the two printed over each other.
       const a = p[0], b = p[p.length - 1]
       const text = twistDescription(twistWireNames(doc, t.wireIds), t.layLengthMm)
       const w = estTextWidthMm(text, MIN_FONT)
-      const baselineY = (a.y + b.y) / 2 + 2 + SMALL_BASELINE
+      // Below the bundle's length too, and below another twist of the same run.
+      const rect = { x: (a.x + b.x) / 2 - w / 2, y: (a.y + b.y) / 2 + 2, w, h: SMALL_BOX_H }
+      for (let hit; (hit = underRun.find((u) => overlaps(u, rect))); ) rect.y = hit.y + hit.h
+      underRun.push(rect)
       pushText(
         { key: textKey.twist(t.id), kind: 'twist', text, align: 'middle', baseline: SMALL_BASELINE, fontMm: MIN_FONT, fill: '#9a6500' },
-        { x: (a.x + b.x) / 2 - w / 2, y: baselineY - SMALL_BASELINE, w, h: SMALL_BOX_H },
+        rect,
         (box) => nearestOnPolyline(p, centre(box))
       )
     }

@@ -4,13 +4,9 @@ import { parseDocumentWithNotes } from '../shared/model/serialize'
 import { reconcileDocument } from '../shared/model/reconcile'
 import { buildDrawingSet } from '../shared/print/drawingSet'
 import { pageSetToHtml } from '../shared/print/html'
+import { boardFindings } from '../shared/print/sheetFindings'
 import { sheetMm } from '../shared/print/sheet'
-import type { PartImage } from '../shared/print/picture'
-import { partImagesFor } from '../shared/parts/faceView'
-import { imageHref } from '../shared/parts/images'
-import type { LibraryFaceView } from '../shared/parts/librarySchema'
 import {
-  bodyPartNumbers,
   drawingSetFileName,
   exportBase,
   pdfTitle,
@@ -19,8 +15,8 @@ import {
   withDataUris
 } from '../shared/print/exportSet'
 import { LIBRARY_SUBDIRS } from './settings'
-import { listParts } from './partsLibrary'
-import { imageDataUrl, listImages } from './partsImages'
+import { libraryPictures } from './libraryPictures'
+import { imageDataUrl } from './partsImages'
 import { logoDataUrl } from './branding'
 import { renderExportToPdf } from './pdf'
 
@@ -32,6 +28,7 @@ export interface HeadlessExportResult {
   ok: true
   file: string
   pages: number
+  /** Readable lines: what the export had to leave out, then the board findings `check` lists. */
   warnings: string[]
 }
 
@@ -58,21 +55,7 @@ export async function runHeadlessExport(
   let logo: string | null = null
   if (libDir) {
     const imageDir = join(libDir, LIBRARY_SUBDIRS.images)
-    const listing = await listParts(libDir)
-    const used = bodyPartNumbers(doc)
-    const faceViews: Record<string, LibraryFaceView> = {}
-    const photoWidths: Record<string, number> = {}
-    for (const part of listing.parts) {
-      if (!used.includes(part.partNumber)) continue
-      const fv = part.connector?.faceView
-      if (fv) faceViews[part.partNumber] = fv
-      const w = part.picture?.widthMm
-      if (w !== undefined && w > 0) photoWidths[part.partNumber] = w
-    }
-    const byStem: Record<string, PartImage> = {}
-    for (const [stem, img] of Object.entries(await listImages(imageDir)))
-      byStem[stem] = { href: imageHref(stem), pxW: img.pxW, pxH: img.pxH }
-    const planned = partImagesFor(used, byStem, faceViews, photoWidths)
+    const planned = await libraryPictures(libDir, doc)
     const keys = usedPictureParts(doc, planned)
     const dataUrls = Object.fromEntries(
       await Promise.all(keys.map(async (k) => [k, await imageDataUrl(imageDir, k)] as const))
@@ -86,7 +69,7 @@ export async function runHeadlessExport(
   }
 
   const set = buildDrawingSet(doc, sheetMm(doc.drawing.sheet), { logoDataUri: logo ?? undefined }, images)
-  warnings.push(...set.warnings)
+  warnings.push(...boardFindings(set, doc).map((f) => f.message))
   const title = pdfTitle(doc, exportBase(input))
   const output = resolve(req.output ?? join(dirname(input), drawingSetFileName(input, tileA4)))
   const pdf = await renderExportToPdf({

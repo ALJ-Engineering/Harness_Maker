@@ -1,3 +1,4 @@
+import type { Finding } from '@shared/drc'
 import type { SheetConfig } from '@shared/model/schema'
 import { a4Tiles } from '@shared/print/a4Tiles'
 import { sheetMm } from '@shared/print/sheet'
@@ -7,8 +8,10 @@ import { sheetDescription } from './panel/sheetEdit'
 export interface ExportSummary {
   /** Total pages across every part. */
   pages: number
-  /** One-line plan warning (blocks overlapping, over a wire, outside the sheet, …), if any. */
+  /** What the sheet cuts off, in one line, if anything. */
   warning?: string
+  /** The overlap findings: everything on the drawing that prints on top of something else. */
+  overlaps: Finding[]
   /** Informational note — currently "n bodies have no picture". Never printed. */
   info?: string
 }
@@ -25,14 +28,16 @@ export interface ExportSummary {
  * "Tile on A4" cuts the same 1:1 drawing into A4 strips to tape together
  * (`a4Tiles`). The drawing is unchanged; only the paper it comes out on is.
  *
- * The warning line is there so a table sitting on a wire, or anything outside
- * the sheet, is seen BEFORE printing rather than after.
+ * What lies outside the sheet, and every overlap by name, is listed here so it
+ * is seen BEFORE printing rather than after. None of it stops the export: the
+ * user goes back (a click on an overlap goes straight to it) or exports anyway.
  */
 export function ExportDialog({
   sheet,
   summary,
   tileA4,
   onTileA4Change,
+  onReveal,
   onExport,
   onClose
 }: {
@@ -43,9 +48,12 @@ export function ExportDialog({
   /** "Tile on A4" ticked — acted on only for a `Plotter297` sheet. */
   tileA4: boolean
   onTileA4Change: (tileA4: boolean) => void
+  /** Leave the dialog and show this overlap on the formboard. */
+  onReveal: (f: Finding) => void
   onExport: () => void
   onClose: () => void
 }): React.JSX.Element {
+  const { overlaps } = summary
   const docPages = summary.pages - 1
   const tiles = sheet.paper === 'Plotter297' ? a4Tiles(sheetMm(sheet)) : null
   const tiled = tiles !== null && tileA4
@@ -71,13 +79,27 @@ export function ExportDialog({
             : `1 drawing sheet + ${docLine} = ${summary.pages} pages`}
         </div>
         {summary.warning && <div className="modal__row modal__warn">{summary.warning}</div>}
+        {overlaps.length > 0 && (
+          <div className="modal__warn" data-testid="export-overlaps">
+            {`⚠ ${overlaps.length} overlap${overlaps.length === 1 ? '' : 's'} on the drawing — click one to go to it`}
+            <ul className="modal__list">
+              {overlaps.map((f) => (
+                <li key={f.refs.map((r) => `${r.kind}:${r.id}`).join('|')}>
+                  <button className="modal__link" onClick={() => onReveal(f)}>
+                    {f.message}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {summary.info && <div className="modal__row modal__info">{summary.info}</div>}
         <div className="modal__actions">
           <button className="panel__add" onClick={onClose}>
-            Cancel
+            {overlaps.length > 0 ? 'Go back' : 'Cancel'}
           </button>
           <button className="panel__add panel__add--primary" onClick={onExport}>
-            Export…
+            {overlaps.length > 0 ? 'Export anyway…' : 'Export…'}
           </button>
         </div>
       </div>

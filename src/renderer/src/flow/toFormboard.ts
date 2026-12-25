@@ -16,7 +16,7 @@ import type { FormboardSegmentEdgeData } from './FormboardSegmentEdge'
  * A board block's node id. The prefixes / reserved ids are never entity ids, so
  * a block drag cannot be mistaken for a placement move (`dragGesture.ts`).
  */
-const BLOCK_NODE_ID: Record<PlacedBlock['kind'], (id: string) => string> = {
+export const BLOCK_NODE_ID: Record<PlacedBlock['kind'], (id: string) => string> = {
   pinout: (id) => `tbl:${id}`,
   picture: (id) => `pic:${id}`,
   bom: () => '__bom',
@@ -194,7 +194,8 @@ export function documentToFormboard(
         y: plan.titleBlockRect.y - plan.contentOrigin.y,
         svg: renderTitleBlock(0, 0, doc.drawing.titleBlock, branding)
       },
-      warnings: plan.warnings
+      warnings: plan.warnings,
+      overlaps: plan.overlaps
     }
   })
 

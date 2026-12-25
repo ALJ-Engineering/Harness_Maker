@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { demoDocument } from '@shared/model/document'
-import type { EntityRef } from '@shared/drc'
-import { refFlowTarget, resolveJumpTarget } from './drcJump'
+import type { EntityRef, Finding } from '@shared/drc'
+import { planBoard } from '@shared/print/board'
+import { sheetMm } from '@shared/print/sheet'
+import { overlapFindings } from '@shared/print/sheetFindings'
+import { documentToFormboard } from '../flow/toFormboard'
+import { findingKey, formboardIds, refFlowTarget, resolveJumpTarget, revealSide } from './drcJump'
 
 const doc = demoDocument()
 
@@ -93,5 +97,70 @@ describe('resolveJumpTarget — the focused pane first, then the other visible o
 
   it('no-ops on an empty view list rather than throwing', () => {
     expect(resolveJumpTarget(doc, { kind: 'wire', id: 'wire-1' }, [])).toBeNull()
+  })
+})
+
+describe('an overlap finding on the formboard', () => {
+  it('lights up both things, by the ids the canvas really gives them', () => {
+    // Everything that has a node or edge of its own: a table, the BOM, the
+    // tolerance table, a text, a dot and a segment, all piled onto X2.
+    const d = demoDocument()
+    d.drawing.sheetOrigin = { x: 0, y: 20 }
+    d.drawing.toleranceTable = { bands: [{ plus: 5, minus: 5, unit: 'mm' }] }
+    const at = { x: 340, y: 50 }
+    d.drawing.blocks = { pinout: { 'conn-x1': at }, bom: at, tolerance: at, textOffsets: { 'body:conn-x1': { x: 317, y: 3 } } }
+    const findings = overlapFindings(planBoard(d, sheetMm(d.drawing.sheet)).overlaps)
+    const flow = documentToFormboard(d)
+    const drawn = new Set([...flow.nodes, ...flow.edges].map((e) => e.id))
+    const lit = new Set(findings.flatMap((f) => formboardIds(d, f)))
+    for (const id of ['tbl:conn-x1', '__bom', '__tolerance', 'txt:body:conn-x1', 'conn-x2', 'seg-1']) expect(lit).toContain(id)
+    for (const id of lit) expect(drawn).toContain(id)
+    for (const f of findings) expect(formboardIds(d, f)).toHaveLength(2)
+  })
+
+  it('has a picture block too, but the title block is part of the sheet, not an element', () => {
+    expect(refFlowTarget(doc, { kind: 'block', id: 'picture:conn-x1' }, FORMBOARD)).toEqual({ kind: 'node', id: 'pic:conn-x1' })
+    expect(refFlowTarget(doc, { kind: 'block', id: 'titleBlock' }, FORMBOARD)).toBeNull()
+  })
+
+  it('names nothing in the schematic, which draws neither blocks nor formboard texts', () => {
+    expect(refFlowTarget(doc, { kind: 'block', id: 'bom' }, SCHEMATIC)).toBeNull()
+    expect(refFlowTarget(doc, { kind: 'text', id: 'len:seg-1' }, SCHEMATIC)).toBeNull()
+  })
+})
+
+describe('revealSide — the pane that shows a spot on the formboard', () => {
+  it('is the focused pane when it is a formboard, else the other visible one', () => {
+    expect(revealSide({ split: true, left: FORMBOARD, right: FORMBOARD }, 'right')).toEqual({ side: 'right', switchView: false })
+    expect(revealSide({ split: true, left: SCHEMATIC, right: FORMBOARD }, 'left')).toEqual({ side: 'right', switchView: false })
+    expect(revealSide({ split: false, left: FORMBOARD, right: SCHEMATIC }, 'left')).toEqual({ side: 'left', switchView: false })
+  })
+
+  it('turns the focused pane into a formboard when none is on screen', () => {
+    // The hidden right pane IS a formboard here; it must not be picked.
+    expect(revealSide({ split: false, left: SCHEMATIC, right: FORMBOARD }, 'left')).toEqual({ side: 'left', switchView: true })
+    expect(revealSide({ split: true, left: SCHEMATIC, right: SCHEMATIC }, 'right')).toEqual({ side: 'right', switchView: true })
+  })
+})
+
+describe('findingKey', () => {
+  const at = { x: 0, y: 0, w: 1, h: 1 }
+  const overlap = (message: string): Finding => ({
+    ruleId: 'overlap',
+    severity: 'warning',
+    message,
+    refs: [{ kind: 'text', id: 'len:s' }, { kind: 'segment', id: 't' }],
+    at
+  })
+
+  it('keeps an overlap the same finding while a drag changes the length it quotes', () => {
+    expect(findingKey(overlap('Length "300 mm" of A–B overlaps segment C–D'))).toBe(
+      findingKey(overlap('Length "310 mm" of A–B overlaps segment C–D'))
+    )
+  })
+
+  it('tells findings without refs apart by their message', () => {
+    const note = (message: string): Finding => ({ ruleId: 'repaired-on-load', severity: 'info', message, refs: [] })
+    expect(findingKey(note('a'))).not.toBe(findingKey(note('b')))
   })
 })

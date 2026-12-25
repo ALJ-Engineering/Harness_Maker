@@ -24,12 +24,13 @@ const FURNITURE = '#9aa'
  * wrapped in `<g class="title-block">`, so the group below only positions it.
  */
 export function SheetNode({ data }: NodeProps<Node<SheetNodeData>>): React.JSX.Element {
-  const { printable, titleBlock, warnings } = data
+  const { printable, titleBlock, warnings, overlaps } = data
   const w = printable.w
   const h = printable.h
+  const count = warnings.length + overlaps.length
   // `warningsCentre` only knows the codes it was written for — an unrecognised
   // one would give the badge no tooltip at all, so fall back to the raw codes.
-  const centre = warningsCentre(warnings) ?? warnings.join('\n')
+  const centre = warningsCentre({ warnings, overlaps }) ?? warnings.join('\n')
 
   return (
     <div className="node--sheet" style={{ width: w, height: h, pointerEvents: 'none' }}>
@@ -57,9 +58,9 @@ export function SheetNode({ data }: NodeProps<Node<SheetNodeData>>): React.JSX.E
         />
       </svg>
 
-      {warnings.length > 0 && (
+      {count > 0 && (
         <div className="node--sheet-warn" title={centre} style={{ pointerEvents: 'auto' }}>
-          {`⚠ ${warnings.length}`}
+          {`⚠ ${count}`}
         </div>
       )}
     </div>

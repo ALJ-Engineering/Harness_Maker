@@ -412,12 +412,13 @@ describe('board furniture', () => {
     const data = sheet.data as SheetNodeData
     expect(sheet.position).toEqual(plan.contentOrigin)
     expect(data.printable).toEqual(plan.printable)
-    expect(Object.keys(data).sort()).toEqual(['printable', 'titleBlock', 'warnings'])
+    expect(Object.keys(data).sort()).toEqual(['overlaps', 'printable', 'titleBlock', 'warnings'])
     // Title block position is NODE-LOCAL: the node sits at contentOrigin.
     expect(data.titleBlock.x).toBeCloseTo(plan.titleBlockRect.x - plan.contentOrigin.x, 9)
     expect(data.titleBlock.y).toBeCloseTo(plan.titleBlockRect.y - plan.contentOrigin.y, 9)
     expect(data.titleBlock.svg).toContain('<g class="title-block">')
     expect(data.warnings).toEqual(plan.warnings)
+    expect(data.overlaps).toEqual(plan.overlaps)
   })
 
   it('renders block SVG at the same offsets print uses, and never lets furniture be deleted', () => {
