@@ -36,9 +36,17 @@ export function widthMm(text: string, size: number): number {
   return estimateTextWidthMm(text, size) + em * size
 }
 
-/** `wrapAll` to lines that are no wider than this by `widthMm`. */
-export const wrap = (text: string, size: number, maxMm: number): string[] =>
-  widthMm(text, size) <= maxMm ? [text] : wrapAll(text, size, maxMm * 0.88)
+/** Stands for the space between a value and its unit, which are one word. */
+const TIED = '\ue000'
+
+/** `wrapAll` to lines that are no wider than this by `widthMm`, unless `1.5 mm²` or `18 AWG` alone is. */
+export function wrap(text: string, size: number, maxMm: number): string[] {
+  if (widthMm(text, size) <= maxMm) return [text]
+  const tied = text.replace(/(\d) (?=(mm²|AWG)(\s|$))/g, `$1${TIED}`)
+  const sizes = tied.split(/\s+/).filter((word) => word.includes(TIED))
+  const room = Math.max(maxMm * 0.88, ...sizes.map((word) => estimateTextWidthMm(word, size)))
+  return wrapAll(tied, size, room).map((line) => line.replaceAll(TIED, ' '))
+}
 
 /** A wire's label. The number stands first. */
 export interface Label {

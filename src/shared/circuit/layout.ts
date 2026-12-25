@@ -270,7 +270,10 @@ function railJoints(all: Whole, wires: DrawnWire[], rails: { rail: Rail; y: numb
   })
 }
 
-/** A rail's name, the sheets before and after, and its splices: a single one with the name, more at each joint. */
+/**
+ * The name of a rail, the sheets before and after, and its splices. The name of the rail is at its left end,
+ * the name of an only splice with it, or else at each joint, as the names of several are.
+ */
 function railTexts(
   all: Whole,
   scene: Scene,
@@ -286,71 +289,80 @@ function railTexts(
   }
   const below = (text: string, size: number, x: number, anchor: Block['anchor']): PlacedText =>
     textLine(flat({ x, y: y + 0.4, w: widthMm(text, size), h: thickness(1, size) }, anchor), 0, text, size, of)
-  const put = (variants: PlacedText[], what: string, wire?: Wire): PlacedText => {
-    const found = variants.find((t) => scene.freeAll([t]))
-    if (!found) notes.push({ text: `No room for ${what}.`, refs: wire ? [wireRef(wire)] : railRefs(rail) })
-    scene.addTexts([found ?? variants[0]])
-    return found ?? variants[0]
-  }
-  const along = (text: string, start: number, end: number, anchor: 'start' | 'end', size = WIRE_SIZE): PlacedText[] => {
+  const note = (text: string, wire?: Wire): void => void notes.push({ text, refs: wire ? [wireRef(wire)] : railRefs(rail) })
+  const free = (text: PlacedText): boolean => scene.freeAll([text])
+  const along = (text: string, start: number, end: number, anchor: 'start' | 'end'): PlacedText[] => {
     const step = start < end ? 1.25 : -1.25
     const count = Math.floor((end - start) / step) + 1
-    return Array.from({ length: count }, (_, i) => above(text, size, start + i * step, anchor))
+    return Array.from({ length: count }, (_, i) => above(text, WIRE_SIZE, start + i * step, anchor))
   }
   const gap = 1.5
-  const past = ({ box }: PlacedText): number => box.x + box.w + gap
+  const endOf = ({ box }: PlacedText): number => box.x + box.w
+  const segments = wires.flatMap((w) => segmentsOf(w.points))
+  const crossing = segments.flatMap(([a, b]) => ((a.y - y) * (b.y - y) < 0 ? [a.x] : []))
+  /** Beside a wire that only crosses the rail, a name would look like that of a joint. */
+  const clear = (text: PlacedText): boolean => !crossing.some((x) => x > text.box.x - gap && x < endOf(text) + gap)
   const splice = (spliceId: Id): string => all.name({ type: 'splice', spliceId })
+  const splices = rail.spliceIds.map(splice)
 
-  // Beside a wire that only crosses the rail, a splice's name would look like the name of a joint. So the name
-  // of an only splice stays with the rail's, beside or under it, and the two move on until no such wire is near.
-  const only = rail.spliceIds.length === 1 ? splice(rail.spliceIds[0]) : null
+  // At the left end a wire may be close behind the name of a rail, but not if a splice is called so too.
   const names = along(rail.name, left, right, 'start')
-  const crossing = wires.flatMap((w) => segmentsOf(w.points).flatMap(([a, b]) => ((a.y - y) * (b.y - y) < 0 ? [a.x] : [])))
-  const clear = (text: PlacedText): boolean => !crossing.some((x) => x > text.box.x - gap && x < past(text))
-  const places = (): PlacedText[][] => {
-    if (only === null) return []
-    if (only === rail.name) return names.map((name) => [name])
-    const beside = names.map((name) => [name, above(only, SMALL, past(name), 'start')])
-    const under = names.map((name) => [name, below(only, SMALL, name.box.x, 'start')])
-    const inTurn = beside.flatMap((pair, i) => [pair, under[i]])
-    // Under the lowest rail at the top are the labels of the wires: there only at the left end, or if nothing else is left.
-    const lowest = rails.filter((r) => r.rail.side === 'top').at(-1)?.rail === rail
-    return lowest ? [...inTurn.slice(0, 2), ...beside, ...under] : inTurn
+  const likeSplice = splices.includes(rail.name)
+  let name = !likeSplice && free(names[0]) ? names[0] : names.find((t) => clear(t) && free(t))
+  if (!name) {
+    name = names.find(free)
+    if (!name) note(`No room for the name of rail ${rail.name}.`)
+    else if (likeSplice) note(`No room for the name of splice ${rail.name} of rail ${rail.name}, away from the wires that cross it.`)
+    name ??= names[0]
   }
-  /** Two names in one line need the room between them as well. */
-  const fits = ([a, b = a]: PlacedText[]): boolean =>
-    clear(b) && scene.freeAll(b.box.y < y ? [{ ...a, box: { ...a.box, w: b.box.x + b.box.w - a.box.x } }] : [a, b])
-  let texts = places().find(fits)
-  if (texts) scene.addTexts(texts)
-  else {
-    texts = [put(names, `the name of rail ${rail.name}`)]
-    if (only !== null) {
-      const why = only === rail.name ? 'away from the wires that cross it' : 'so it is not on this sheet'
-      notes.push({ text: `No room for the name of splice ${only} of rail ${rail.name}, ${why}.`, refs: railRefs(rail) })
-    }
+  // Beside the name they need the room between them as well.
+  const texts = [name]
+  // Under the lowest rail at the top are the labels of the wires: there only at the left end.
+  const mayBeUnder = name === names[0] || rails.filter((r) => r.rail.side === 'top').at(-1)?.rail !== rail
+  if (splices.length === 1 && !likeSplice) {
+    const [only] = splices
+    const beside = above(only, SMALL, endOf(name) + gap, 'start')
+    const under = below(only, SMALL, name.box.x, 'start')
+    const both = { ...name, box: { ...name.box, w: endOf(beside) - name.box.x } }
+    if (clear(beside) && free(both)) texts.push(beside)
+    else if (mayBeUnder && clear(under) && free(under)) texts.push(under)
   }
-  const end = past(texts.filter((t) => t.box.y < y).at(-1)!)
+  scene.addTexts(texts)
+  const nextTo = (over: boolean): number | undefined => {
+    const last = texts.filter((t) => t.box.y < y === over).at(-1)
+    return last && endOf(last) + gap
+  }
+
+  // A sheet reference belongs to the rail. Close to a wire it would look like that of the wire.
+  const reference = (variants: PlacedText[], what: string): void => {
+    const found = variants.find((t) => !segments.some(([a, b]) => near(t.box, span(a, b), gap, 0.5)) && free(t))
+    if (found) scene.addTexts([found])
+    else note(`No room for the sheet ${what} on rail ${rail.name}, so it is not on this sheet.`)
+  }
   const on = all.rails.flatMap((r, i) => (r.drawn.some((d) => d.rail.id === rail.id) ? [i + 1] : []))
   const before = on.filter((n) => n < number).at(-1)
   const after = on.find((n) => n > number)
-  if (before !== undefined)
-    put(along(`◂ ${before}.${COLS - 1}`, end, right, 'start'), `the sheet before on rail ${rail.name}`)
-  if (after !== undefined) put(along(`${after}.0 ▸`, right, left, 'end'), `the sheet after on rail ${rail.name}`)
+  if (before !== undefined) {
+    const text = `◂ ${before}.${COLS - 1}`
+    const [beside, ...further] = along(text, nextTo(true)!, right, 'start')
+    const under = mayBeUnder ? [below(text, SMALL, nextTo(false) ?? name.box.x, 'start')] : []
+    reference([beside, ...under, ...further], 'before')
+  }
+  if (after !== undefined) reference(along(`${after}.0 ▸`, right, left, 'end'), 'after')
 
-  if (rail.spliceIds.length < 2) return
+  if (splices.length === 1 && (likeSplice || texts.length > 1)) return
   for (const { wire, at, rail: other, spliceId } of joints) {
     if (other !== rail) continue
     const text = splice(spliceId)
-    put(
-      [
-        above(text, SMALL, at.x + 0.9, 'start'),
-        above(text, SMALL, at.x - 0.9, 'end'),
-        below(text, SMALL, at.x + 0.9, 'start'),
-        below(text, SMALL, at.x - 0.9 - widthMm(text, SMALL), 'end')
-      ],
-      `the name of splice ${text} where wire ${all.title(wire)} meets rail ${rail.name}`,
-      wire
-    )
+    const variants = [
+      above(text, SMALL, at.x + 0.9, 'start'),
+      above(text, SMALL, at.x - 0.9, 'end'),
+      below(text, SMALL, at.x + 0.9, 'start'),
+      below(text, SMALL, at.x - 0.9 - widthMm(text, SMALL), 'end')
+    ]
+    const found = variants.find((t) => clear(t) && free(t)) ?? variants.find(free)
+    if (!found) note(`No room for the name of splice ${text} where wire ${all.title(wire)} meets rail ${rail.name}.`, wire)
+    scene.addTexts([found ?? variants[0]])
   }
 }
 

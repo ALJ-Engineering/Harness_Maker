@@ -76,6 +76,12 @@ export interface Obstacle {
   owner?: object
 }
 
+/** How far a text has to be from others, where that is more than the least. */
+export interface Distances {
+  toSymbols?: number
+  toLabels?: number
+}
+
 /** What is on a sheet so far, for finding room. */
 export class Scene {
   readonly texts: PlacedText[] = []
@@ -117,22 +123,24 @@ export class Scene {
   }
 
   /**
-   * True if a text of `of` may be here, `toSymbols` mm from any symbol. It keeps
-   * further from lines beside it than from those at its ends.
+   * True if a text of `of` may be here, `toSymbols` mm from any symbol and `toLabels`
+   * from the texts of other wires that read the same way. It keeps further from lines
+   * beside it than from those at its ends.
    */
-  free(box: Rect, of: string, rotated: boolean, toSymbols = 0.1): boolean {
+  free(box: Rect, of: string, rotated: boolean, { toSymbols = 0.1, toLabels = 0.15 }: Distances = {}): boolean {
     const [gapX, gapY] = rotated ? [0.8, 0.08] : [0.08, 0.8]
+    const toText = (t: PlacedText): number => (t.of !== of && t.rotated === rotated && t.of.startsWith('wire:') ? toLabels : 0.15)
     return (
       within(box, DRAWING) &&
       !this.symbols.some((s) => s.of !== of && near(box, s.area, toSymbols)) &&
-      !this.texts.some((t) => near(box, t.box, 0.15)) &&
+      !this.texts.some((t) => near(box, t.box, toText(t))) &&
       ![...this.kept.values()].some((r) => near(box, r, 0.15)) &&
       !this.lines.some((l) => (l.of === of ? near(box, l.rect, 0.15) : near(box, l.rect, gapX, gapY)))
     )
   }
 
-  freeAll(texts: PlacedText[], toSymbols?: number): boolean {
-    return texts.every((t) => this.free(t.box, t.of, t.rotated, toSymbols))
+  freeAll(texts: PlacedText[], distances?: Distances): boolean {
+    return texts.every((t) => this.free(t.box, t.of, t.rotated, distances))
   }
 
   /**
