@@ -42,6 +42,20 @@ describe('reconcileDocument — clean documents', () => {
     expect(out.doc).toBe(d) // same reference: nothing to fix
   })
 
+  it('keeps the circuit layout of a document with nothing to repair', () => {
+    const d = emptyDocument()
+    d.connectors = [{ id: 'c1', designator: 'EX-K1', cavities: [] }]
+    d.circuit = {
+      rails: [],
+      sheets: [{ id: 'sh1' }],
+      placements: [{ ownerId: 'c1', unit: 'coil', sheetId: 'sh1', column: 0, row: 0 }]
+    }
+    const circuit = d.circuit
+    const out = reconcileDocument(d)
+    expect(out.repairs).toEqual([])
+    expect(out.doc.circuit).toBe(circuit)
+  })
+
   it('reports no repairs for the demo document', () => {
     const out = reconcileDocument(demoDocument())
     expect(out.repairs).toEqual([])
@@ -114,6 +128,22 @@ describe('reconcileDocument — dangling references', () => {
     const out = reconcileDocument(d)
     expect(out.doc.cables).toEqual([])
     expect(kinds(d)).toContain('empty-cable')
+  })
+
+  it("drops a removed cable's placements from the circuit layout", () => {
+    const d = routed()
+    d.cables = [{ id: 'cab1', name: 'CAN', coreWireIds: [] }]
+    d.circuit = {
+      rails: [],
+      sheets: [{ id: 'sh1' }],
+      placements: [{ ownerId: 'cab1', unit: 'shield:a', sheetId: 'sh1', column: 0, row: 0 }]
+    }
+    const out = reconcileDocument(d)
+    expect(out.doc.cables).toEqual([])
+    expect(out.doc.circuit).toEqual({ rails: [], sheets: [{ id: 'sh1' }], placements: [] })
+    expect(out.repairs).toEqual([
+      { kind: 'empty-cable', entityId: 'cab1', message: 'Removed cable CAN: it has no cores and nothing references it' }
+    ])
   })
 
   it('keeps a core-less cable a surviving wire still points at (R1 policy)', () => {

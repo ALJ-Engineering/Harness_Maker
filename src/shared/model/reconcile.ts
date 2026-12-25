@@ -1,5 +1,6 @@
 import type { Draft } from 'immer'
 import type { HarnessDocument, Id, Label, Span } from './schema'
+import { pruneCircuitLayout } from './circuitLayout'
 import {
   healSpans,
   pruneDanglingBranchLabels,
@@ -134,6 +135,8 @@ export function reconcileDocument(doc: HarnessDocument): ReconcileResult {
     return false
   })
   const cableIds = new Set(d.cables.map((c) => c.id))
+  // A removed cable takes its schematic placements with it (no repair of its own).
+  pruneCircuitLayout(d)
 
   d.twists = d.twists.filter((tw) => {
     const kept = tw.wireIds.filter((id) => wireIds.has(id))
