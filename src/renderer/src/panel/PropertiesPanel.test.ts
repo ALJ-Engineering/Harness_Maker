@@ -2,9 +2,13 @@ import { describe, it, expect } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { bodyRemoval, commitDesignator, inspectorHeader, presentSelection, SegmentInfo, WireEditor } from './PropertiesPanel'
+import { computeCutList } from '@shared/export/bom'
 import { demoDocument } from '@shared/model/document'
-import type { HarnessDocument } from '@shared/model/schema'
+import type { HarnessDocument, Wire } from '@shared/model/schema'
+import { wiringTable } from '@shared/print/tableData'
 import type { PartsLibrary } from '../usePartsLibrary'
+
+const library = { dir: null, parts: [], byPn: new Map(), resolve: () => undefined } as unknown as PartsLibrary
 
 describe('bodyRemoval (the header Remove button)', () => {
   it('labels a connector by kind and names the wires that go with it', () => {
@@ -67,8 +71,50 @@ describe('inspectorHeader for terminals and splices', () => {
   })
 })
 
+describe('the name of a wire', () => {
+  /** The demo with a cable of two cores and a drain beside its first wire, and before it in the document. */
+  const cabled = (): HarnessDocument => {
+    const doc = demoDocument()
+    const { path } = doc.wireRoutes.find((r) => r.wireId === doc.wires[0].id)!
+    const core = (id: string, more: Partial<Wire>): Wire => ({ ...structuredClone(doc.wires[0]), id, cableId: 'cable-1', ...more })
+    const cores = [core('a', { coreName: 'Black-1' }), core('b', { color: { base: 'RD' } }), core('d', {})]
+    doc.wires.unshift(...cores)
+    doc.wireRoutes.unshift(...cores.map(({ id }) => ({ wireId: id, path: [...path] })))
+    doc.cables = [{ id: 'cable-1', name: 'C1', coreWireIds: ['a', 'b'], shield: { present: true, drainWireId: 'd' } }]
+    return doc
+  }
+  const title = (doc: HarnessDocument, id: string): string => inspectorHeader(doc, { kind: 'edge', id }).title
+
+  it('is the one in the cut list and the wiring table', () => {
+    const doc = cabled()
+    expect(doc.wires.map((w) => title(doc, w.id))).toEqual(['C1.Black-1', 'C1.Red', 'C1.drain', 'W1', 'W2'])
+    const cut = new Map(computeCutList(doc).map((row) => [row.sourceId, row.ref]))
+    const loose = doc.wires.filter((w) => !w.cableId)
+    for (const { id } of loose) expect(title(doc, id)).toBe(cut.get(id))
+    // The wiring table has the loose wires in this order, then the cores.
+    const conductors = wiringTable(doc).rows.map((row) => (row.conductor as { text: string }).text)
+    expect(conductors.slice(loose.length)).toEqual(doc.wires.slice(0, 3).map((w) => title(doc, w.id)))
+    expect(conductors.slice(0, loose.length).map((text) => text.split('.')[0])).toEqual(loose.map((w) => title(doc, w.id)))
+  })
+
+  it('has no number for a wire of a cable that is gone', () => {
+    const doc = cabled()
+    doc.cables = []
+    expect(title(doc, doc.wires[0].id)).toBe('Wire')
+  })
+
+  it('is the same in the list of what a segment carries', () => {
+    const doc = cabled()
+    const seg = doc.segments.find((s) => doc.wireRoutes.filter((r) => r.path.includes(s.id)).length > 3)!
+    const html = renderToStaticMarkup(createElement(SegmentInfo, { doc, seg, theme: 'dark', library }))
+    const names = [...html.matchAll(/<tr><td>([^<]*)<\/td>/g)].map((m) => m[1])
+    const carried = doc.wireRoutes.filter((r) => r.path.includes(seg.id)).map((r) => title(doc, r.wireId))
+    expect(names).toEqual(carried)
+    expect(names).toEqual(expect.arrayContaining(['C1.drain', 'W1']))
+  })
+})
+
 describe('lengths in a PLC schematic, where only typed ones count', () => {
-  const library = { dir: null, parts: [], byPn: new Map(), resolve: () => undefined } as unknown as PartsLibrary
   const circuit = (): HarnessDocument => {
     const doc = demoDocument()
     doc.drawing.type = 'circuit'

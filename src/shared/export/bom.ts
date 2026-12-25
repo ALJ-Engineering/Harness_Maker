@@ -1,4 +1,5 @@
-import type { HarnessDocument, PartRef, LabelKind, Id, Sleeving } from '../model/schema'
+import type { Cable, HarnessDocument, PartRef, LabelKind, Id, Sleeving, Wire } from '../model/schema'
+import { colorName } from '../model/colors'
 import { describeEndpoint, describeSleeving } from '../model/describe'
 import { twistDescription, twistWireNames } from '../model/formboard'
 import { wireLength, spanLengthMm, spanPieceLengthsMm, bundleLengthMm, type LengthSource } from '../model/geometry'
@@ -214,6 +215,18 @@ export function wireRefIndex(doc: HarnessDocument): Map<Id, string> {
   const index = new Map<Id, string>()
   doc.wires.filter((w) => w.cableId == null).forEach((w, i) => index.set(w.id, `W${i + 1}`))
   return index
+}
+
+/** A cable core in the wiring table: `CBL1.Black`, and the drain wire `CBL1.drain`. */
+export function coreRef(cable: Cable, wire: Wire): string {
+  const drain = cable.shield?.drainWireId === wire.id && !cable.coreWireIds.includes(wire.id)
+  return `${cable.name}.${drain ? 'drain' : (wire.coreName ?? colorName(wire.color.base))}`
+}
+
+/** What the tables call a wire: its number, or a cable core by `coreRef`. Null for a core of no cable. */
+export function conductorRef(doc: HarnessDocument, wire: Wire, numbers = wireRefIndex(doc)): string | null {
+  const cable = doc.cables.find((c) => c.id === wire.cableId)
+  return numbers.get(wire.id) ?? (cable ? coreRef(cable, wire) : null)
 }
 
 /**

@@ -21,6 +21,7 @@ import { colorName } from '../model/colors'
 import {
   computeBom,
   computeCutList,
+  coreRef,
   sleevePieces,
   wireRefIndex,
   type BomLine,
@@ -72,7 +73,7 @@ function pairedCores(cable: Cable, w: Wire, wireById: Map<Id, Wire>): string {
   return cable.coreWireIds
     .map((id) => wireById.get(id))
     .filter((o): o is Wire => !!o && o.id !== w.id && o.cableId === cable.id && o.corePair === w.corePair)
-    .map((o) => `${cable.name}.${o.coreName ?? colorName(o.color.base)}`)
+    .map((o) => coreRef(cable, o))
     .join(', ')
 }
 
@@ -247,10 +248,7 @@ export function wiringTable(doc: HarnessDocument): TableSpec {
       rows.push({
         from: describeEndpoint(doc, e0),
         to: describeEndpoint(doc, e1),
-        conductor: {
-          text: `${cable.name}.${drain ? 'drain' : (w.coreName ?? colorName(w.color.base))}`,
-          swatch: w.color.base
-        },
+        conductor: { text: coreRef(cable, w), swatch: w.color.base },
         conductorPn: cable.part?.partNumber ?? '',
         twistedWith: drain || !w.corePair ? '' : pairedCores(cable, w, wireById),
         size: formatSize(w.gauge),

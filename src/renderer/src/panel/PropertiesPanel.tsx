@@ -3,7 +3,7 @@ import type { Draft } from 'immer'
 import { useHarnessStore, wiresOnBodies } from '../store'
 import { describeEndpoint } from '../flow/toFlow'
 import { SLEEVING_TYPE_LABEL, describeSleeving, sleevingRef } from '@shared/model/describe'
-import { sleevePieces } from '@shared/export/bom'
+import { conductorRef, sleevePieces, wireRefIndex } from '@shared/export/bom'
 import { strokeForColor } from '@shared/model/colors'
 import type { ThemeName } from '../useTheme'
 import { newId } from '@shared/model/ids'
@@ -134,12 +134,11 @@ export function inspectorHeader(
       : { title: 'Label', subtitle: 'not found' }
   }
   if (selection.kind === 'edge') {
-    const i = doc.wires.findIndex((w) => w.id === selection.id)
-    const wire = doc.wires[i]
+    const wire = doc.wires.find((w) => w.id === selection.id)
     if (wire) {
       const stripes = wire.color.stripes?.length ? '/' + wire.color.stripes.join('/') : ''
       return {
-        title: `W${i + 1}`,
+        title: conductorRef(doc, wire) ?? 'Wire',
         subtitle: `Wire · ${wire.color.base}${stripes} ${wire.gauge.value} ${wire.gauge.unit}`
       }
     }
@@ -432,6 +431,7 @@ export function SegmentInfo({
   const circuit = isCircuit(doc)
   const setSegmentLength = useHarnessStore((s) => s.setSegmentLength)
   const wireIds = doc.wireRoutes.filter((r) => r.path.includes(seg.id)).map((r) => r.wireId)
+  const numbers = wireRefIndex(doc)
   // A shared limb belongs to a bundle (syncBundles derives them) — offer its
   // loom-tape part here; the bundle has no node of its own to select.
   const bundle = doc.bundles.find((b) => b.segmentIds.includes(seg.id))
@@ -470,14 +470,13 @@ export function SegmentInfo({
         <table className="cavtable">
           <tbody>
             {wireIds.map((wid) => {
-              const i = doc.wires.findIndex((w) => w.id === wid)
-              const w = doc.wires[i]
+              const w = doc.wires.find((x) => x.id === wid)
               const colour = w
                 ? `${w.color.base}${w.color.stripes?.length ? '/' + w.color.stripes.join('/') : ''}`
                 : '?'
               return (
                 <tr key={wid}>
-                  <td>W{i + 1}</td>
+                  <td>{(w && conductorRef(doc, w, numbers)) ?? 'Wire'}</td>
                   <td>{w ? `${w.gauge.value} ${w.gauge.unit}` : ''}</td>
                   <td>
                     <span
