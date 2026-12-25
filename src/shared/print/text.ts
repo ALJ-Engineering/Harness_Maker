@@ -84,6 +84,7 @@ const BREAK_AFTER = /[-/_.,:;)]/
  * every character. A word wider than a whole line is broken: after its last
  * `-`, `/`, `_`, … that fits (if that keeps at least half the line), else
  * after the last character that fits. Whitespace runs collapse to one space.
+ * A character wider than a whole line gets a line of its own.
  * Always returns at least one line (`''` for empty text).
  */
 export function wrapAll(text: string, fontMm: number, maxWMm: number): string[] {
@@ -97,7 +98,7 @@ export function wrapAll(text: string, fontMm: number, maxWMm: number): string[] 
     }
     if (cur) lines.push(cur)
     let chars = [...w]
-    while (!fits(chars.join(''))) {
+    while (chars.length > 1 && !fits(chars.join(''))) {
       let n = chars.length - 1
       while (n > 1 && !fits(chars.slice(0, n).join(''))) n--
       let cut = n

@@ -70,5 +70,9 @@ describe('wrapAll', () => {
     expect(lines[0].endsWith('-')).toBe(true)
     for (const l of lines) expect(width(l)).toBeLessThanOrEqual(15)
   })
+  it('gives a character wider than the line a line of its own', () => {
+    expect(wrapAll('W', F, 1)).toEqual(['W'])
+    expect(wrapAll('L1W m', F, 1)).toEqual(['L', '1', 'W', 'm'])
+  })
   it('empty text is one empty line', () => expect(wrapAll('', F, 10)).toEqual(['']))
 })
