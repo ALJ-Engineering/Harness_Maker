@@ -119,10 +119,10 @@ npm run harness -- check /abs/path/loom.harness.json
 
 | Command                                   | Does                                                         |
 |-------------------------------------------|--------------------------------------------------------------|
-| `new <file>`                              | start an empty harness file                                  |
+| `new <file> [--type circuit]`             | start an empty harness file; with `--type circuit`, a PLC schematic |
 | `apply <file> <ops.json \| -> [--create]` | apply a batch of operations, all or nothing                  |
 | `check <file>`                            | design-rule findings, wiring table, pinouts, incomplete parts |
-| `show <file>`                             | bodies by designator, part numbers, wires, cables            |
+| `show <file>`                             | bodies by designator, part numbers, wires, cables; for a PLC schematic also its rails, sheets and units |
 | `export-pdf <file> [out.pdf] [--tile-a4]` | the drawing-set PDF File ▸ Export writes (starts the app headless; default `<name>-drawing-set.pdf` beside the file) |
 | `library put <record.json>`               | add or replace a part record (refused unless complete); `--datasheet`, `--picture` |
 | `library show \| search \| dir`             | look up records and the library folder in use                |
@@ -162,6 +162,32 @@ their twist comes from the cable record.
 { "op": "twist", "wires": [{ "from": "X1:3", "to": "X2:3" }, { "from": "X1:4", "to": "X2:4" }], "layLengthMm": 20 }
 ```
 
+A PLC schematic is laid out with these operations, usually in this order after everything is wired.
+In it, devices are connectors and potentials are splices.
+
+| Operation          | Fields                                                                            |
+|--------------------|-----------------------------------------------------------------------------------|
+| `drawing-type`     | `type` (formboard, circuit): what the project is shown and printed as             |
+| `rail`             | `name`, `splices: ["XP1", …]` (sets the whole rail; `[]` removes it), `side?` (top, bottom; a new rail is top) |
+| `circuit-generate` | none; places every wired unit that has no place                                   |
+| `circuit-place`    | `unit`, `sheet`, `column` (0 to 9), `row` (0 to 4); a sheet one past the last is added |
+| `circuit-unplace`  | `unit`, or `all: true` for everything and the sheets                              |
+| `circuit-sheet`    | `sheet`, `title?`, `moveTo?`, `remove?: true` (an empty sheet)                    |
+
+A unit is written `K1.coil`, or `K1` for the whole device. A splice or free terminal is its
+designator, and a cable shield is `CBL1.shield:a`. `harness show` lists the units by these names.
+A device's units come from the `circuit` block of its library record; without one it is a box,
+`K1.device`.
+
+```json
+[
+  { "op": "drawing-type", "type": "circuit" },
+  { "op": "rail", "name": "+24 V", "side": "top", "splices": ["XP1", "XP2"] },
+  { "op": "rail", "name": "0 V", "side": "bottom", "splices": ["XM1"] },
+  { "op": "circuit-generate" }
+]
+```
+
 Every part number used must exist as a complete record in the parts library. The library folder
 comes from `--library <dir>`, else `$HARNESS_LIBRARY`, else the app's setting. Add `--json` (and
 use `npm run --silent harness`) for machine-readable output. Pass absolute paths, because npm runs
@@ -191,8 +217,8 @@ then listens on `http://127.0.0.1:47100/mcp`, reachable from this computer only;
 
 | Tool                                           | Does                                                                          |
 |------------------------------------------------|-------------------------------------------------------------------------------|
-| `get_document`, `get_layout`, `check`          | read the drawing: bodies and cables, formboard geometry in mm, design-rule findings, wiring table, pinouts |
-| `apply_ops`                                    | the CLI's operations (place, wire, cable, cavity, set-wire, unwire, remove), all or nothing |
+| `get_document`, `get_layout`, `check`          | read the drawing: bodies and cables, circuit sheets, formboard geometry in mm, design-rule findings, wiring table, pinouts |
+| `apply_ops`                                    | the CLI's operations, those of the PLC schematic too, all or nothing           |
 | `edit_layout`                                  | move bodies and branch points, add or merge branch points, set limb lengths    |
 | `set_drawing`                                  | sheet size and title block                                                     |
 | `select`                                       | select an element so you can see what the agent means                          |

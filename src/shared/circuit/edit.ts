@@ -20,7 +20,7 @@ export function unitName(designator: string, key: string): string {
 }
 
 /** The designator of whatever can own a unit, or undefined for an unknown id. */
-function ownerName(doc: HarnessDocument, id: Id): string | undefined {
+export function ownerName(doc: HarnessDocument, id: Id): string | undefined {
   return (
     [...doc.connectors, ...doc.splices, ...doc.freeTerminals].find((e) => e.id === id)?.designator ??
     doc.cables.find((c) => c.id === id)?.name
@@ -59,11 +59,12 @@ export function planRail(
     if (seen.has(id)) return { error: `${splice} is listed twice.` }
     seen.add(id)
     const other = rails.find((x, i) => i !== at && x.spliceIds.includes(id))
-    if (other) return { error: `${splice} is already in rail ${other.name}.` }
+    if (other) return { error: `${splice} is already in rail ${other.name}. Take it out of that rail first.` }
   }
 
   if (!r.spliceIds.length) {
-    if (at < 0) return { error: `There is no rail named ${name}.` }
+    if (at < 0)
+      return { error: `There is no rail named ${name} (rails: ${rails.map((x) => x.name).join(', ') || 'none'}).` }
     return { summary: `Removed rail ${name}.`, apply: (d) => void layoutOf(d).rails.splice(at, 1) }
   }
 
@@ -98,12 +99,16 @@ export function planPlace(
   const next = sheets.length + 1
   if (!Number.isInteger(p.sheet) || p.sheet < 1 || p.sheet > next)
     return { error: `Sheet must be 1 to ${next}; ${next} adds a sheet.` }
-  if (unit.cols > CELL_COLUMNS || unit.rows > CELL_ROWS) return { error: `${name} is too big for a sheet.` }
+  if (unit.cols > CELL_COLUMNS || unit.rows > CELL_ROWS)
+    return { error: `${name} is too big for a sheet. Divide it into several units in its library record.` }
   const inside = (v: number, size: number, count: number): boolean => Number.isInteger(v) && v >= 0 && v + size <= count
-  if (!inside(p.column, unit.cols, CELL_COLUMNS) || !inside(p.row, unit.rows, CELL_ROWS))
+  if (!inside(p.column, unit.cols, CELL_COLUMNS) || !inside(p.row, unit.rows, CELL_ROWS)) {
+    const size = [unit.cols > 1 && `${unit.cols} columns`, unit.rows > 1 && `${unit.rows} rows`].filter(Boolean)
+    const where = size.length ? `it takes ${size.join(' and ')}, so it can start in columns` : 'columns are'
     return {
-      error: `${name} does not fit there: columns are 0 to ${CELL_COLUMNS - 1} and rows 0 to ${CELL_ROWS - 1}.`
+      error: `${name} does not fit there: ${where} 0 to ${CELL_COLUMNS - unit.cols} and rows 0 to ${CELL_ROWS - unit.rows}.`
     }
+  }
 
   const sheetId = sheets[p.sheet - 1]?.id ?? newId()
   const same = (q: UnitPlacement): boolean => q.ownerId === p.ownerId && q.unit === p.unit
@@ -119,10 +124,15 @@ export function planPlace(
   })
   if (taken) {
     const there = units.get(taken.ownerId, taken.unit)!
-    return { error: `${unitName(there.designator, there.key)} is already there.` }
+    const cells = (what: string, from: number, size: number): string =>
+      size > 1 ? `${what}s ${from} to ${from + size - 1}` : `${what} ${from}`
+    const more = `: it takes ${cells('column', taken.column, there.cols)} and ${cells('row', taken.row, there.rows)}`
+    return {
+      error: `${unitName(there.designator, there.key)} is already there${there.cols > 1 || there.rows > 1 ? more : ''}.`
+    }
   }
 
-  const summary = `Placed ${name} on sheet ${p.sheet}, column ${p.column}, row ${p.row}.`
+  const summary = `Placed ${name} on sheet ${p.sheet}${p.sheet === next ? ' (new)' : ''}, column ${p.column}, row ${p.row}.`
   const placement = { ownerId: p.ownerId, unit: p.unit, sheetId, column: p.column, row: p.row }
   const old = doc.circuit?.placements.find(same)
   if (old && old.sheetId === sheetId && old.column === p.column && old.row === p.row) return { summary }
@@ -140,10 +150,10 @@ export function planPlace(
 /** `'all'` takes the sheets too and keeps the rails. */
 export function planUnplace(doc: HarnessDocument, what: 'all' | { ownerId: Id; unit?: string }): CircuitEdit {
   if (what === 'all') {
-    const summary = 'Removed every placement and sheet.'
-    if (!doc.circuit?.sheets.length && !doc.circuit?.placements.length) return { summary }
+    if (!doc.circuit?.sheets.length && !doc.circuit?.placements.length)
+      return { summary: 'No unit is placed, and there are no sheets.' }
     return {
-      summary,
+      summary: 'Removed every placement and sheet.',
       apply: (d) => {
         const layout = layoutOf(d)
         layout.sheets = []
@@ -174,7 +184,8 @@ export function planSheet(
 ): CircuitEdit {
   const sheets = doc.circuit?.sheets ?? []
   const old = sheets[sheet - 1]
-  if (!old) return { error: `There is no sheet ${sheet}.` }
+  if (!old)
+    return { error: `There is no sheet ${sheet} (sheets: ${sheets.length > 1 ? `1 to ${sheets.length}` : sheets.length || 'none'}).` }
 
   if (e.remove) {
     if (e.title !== undefined || e.moveTo !== undefined)
@@ -188,7 +199,8 @@ export function planSheet(
   if (!Number.isInteger(to) || to < 1 || to > sheets.length)
     return { error: `A sheet can only move to 1 to ${sheets.length}.` }
   const title = e.title === undefined ? old.title : e.title.trim() || undefined
-  const summary = `Sheet ${to}${title ? `: ${title}` : ''}.`
+  const called = title ? `: ${title}` : e.title === undefined ? '' : ', without a title'
+  const summary = `Sheet ${sheet}${to === sheet ? '' : ` is now sheet ${to}`}${called}.`
   if (to === sheet && title === old.title) return { summary }
   return {
     summary,

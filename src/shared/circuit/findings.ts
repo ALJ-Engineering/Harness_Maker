@@ -8,6 +8,7 @@ import { unitName } from './edit'
 import { circuitEmptyReason, type CircuitResult } from './layout'
 import { CONTACT_SYMBOLS, OPERATED_SYMBOLS } from './symbols/pins'
 import { railRefs, unitRef } from './whole'
+import { unplacedUnits } from './wires'
 
 /**
  * What is wrong with a PLC schematic: its rails, what is not drawn, and what the
@@ -36,7 +37,7 @@ export function circuitFindings(doc: HarnessDocument, result: CircuitResult): Fi
     ...result.notDrawn.map(({ wireId, from, to, reason }) =>
       finding('wire-not-drawn', 'error', `Wire ${from} – ${to} is not drawn: ${reason}`, [{ kind: 'wire', id: wireId }])
     ),
-    ...unplacedUnits(doc, result),
+    ...unitsNotPlaced(doc, result),
     ...unknownUnits(doc, result),
     ...sheetNotes(result, 'conflict', 'cell-conflict'),
     ...sheetNotes(result, undefined, 'crowded'),
@@ -73,21 +74,17 @@ function railNets(doc: HarnessDocument): Finding[] {
   return [...split, ...joined]
 }
 
-/** The units with a wire and no cell. Those without wires are in the coil tables, or their terminals in `runDrc`. */
-function unplacedUnits(doc: HarnessDocument, { units, sheets }: CircuitResult): Finding[] {
-  const placed = new Set(sheets.flatMap((s) => s.units.map((u) => u.unit)))
-  const wired = new Set(doc.wires.flatMap((w) => w.ends.map(endpointHandleId)))
-  return units.list
-    .filter((u) => !placed.has(u) && u.pins.some((p) => p.endpoint && wired.has(endpointHandleId(p.endpoint))))
-    .map((u) => {
-      const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
-      const size = `${count(u.cols, 'column')} and ${count(u.rows, 'row')}`
-      const why =
-        u.cols > CELL_COLUMNS || u.rows > CELL_ROWS
-          ? `is too big for a sheet: it takes ${size}, and a sheet has ${CELL_COLUMNS} and ${CELL_ROWS}`
-          : 'has wires, but no place on a sheet'
-      return finding('unit-not-placed', 'warning', `${unitName(u.designator, u.key)} ${why}`, [unitRef(doc, u)])
-    })
+/** Units without wires are in the coil tables, or their terminals in `runDrc`. */
+function unitsNotPlaced(doc: HarnessDocument, { units }: CircuitResult): Finding[] {
+  return unplacedUnits(doc, units).map((u) => {
+    const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
+    const size = `${count(u.cols, 'column')} and ${count(u.rows, 'row')}`
+    const why =
+      u.cols > CELL_COLUMNS || u.rows > CELL_ROWS
+        ? `is too big for a sheet: it takes ${size}, and a sheet has ${CELL_COLUMNS} and ${CELL_ROWS}`
+        : 'has wires, but no place on a sheet'
+    return finding('unit-not-placed', 'warning', `${unitName(u.designator, u.key)} ${why}`, [unitRef(doc, u)])
+  })
 }
 
 /** The devices with a placement of a unit they do not have, as when their record is missing or was changed. */

@@ -1,4 +1,4 @@
-import type { Gauge } from '@shared/model/schema'
+import type { DrawingType, Gauge } from '@shared/model/schema'
 
 /**
  * One operation of an `apply` batch. Bodies, wires and cables are named by
@@ -21,6 +21,20 @@ export type Op =
   | { op: 'remove'; ref: string }
   | { op: 'twist'; wires: WireRef[]; layLengthMm?: number; startFraction?: number; endFraction?: number }
   | { op: 'untwist'; wires: WireRef[] }
+  | CircuitOp
+
+/**
+ * The ops on the PLC schematic: rails by splice designators, units by name
+ * (`parseUnitRef`). Sheets are counted from 1, columns and rows from 0.
+ */
+type CircuitOp =
+  | { op: 'drawing-type'; type: DrawingType }
+  | { op: 'rail'; name: string; side?: 'top' | 'bottom'; splices: string[] }
+  | { op: 'circuit-generate' }
+  | { op: 'circuit-place'; unit: string; sheet: number; column: number; row: number }
+  /** Exactly one of the two. */
+  | { op: 'circuit-unplace'; unit?: string; all?: true }
+  | { op: 'circuit-sheet'; sheet: number; title?: string; moveTo?: number; remove?: true }
 
 /** A plain wire named by its two ends, as `set-wire` / `unwire` name it. */
 export type WireRef = { from: string; to: string }
@@ -73,6 +87,11 @@ const wireRefs =
   }
 const positive: Check = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? null : 'must be a number > 0')
 const count: Check = (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? null : 'must be a whole number >= 0')
+const whole: Check = (v) => (Number.isInteger(v) ? null : 'must be a whole number')
+export const text: Check = (v) => (typeof v === 'string' ? null : 'must be a string')
+const isTrue: Check = (v) => (v === true ? null : 'must be true, or left out')
+const splices: Check = (v) =>
+  Array.isArray(v) && v.every((x) => str(x) === null) ? null : 'must be an array of splice designators'
 const fraction: Check = (v) =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1 ? null : 'must be a number from 0 to 1'
 
@@ -110,7 +129,14 @@ export const SPECS: Record<OpName, Record<string, FieldSpec>> = {
   unwire: { from: [true, str], to: [true, str] },
   remove: { ref: [true, str] },
   twist: { wires: [true, wireRefs(2)], layLengthMm: [false, positive], startFraction: [false, fraction], endFraction: [false, fraction] },
-  untwist: { wires: [true, wireRefs(1)] }
+  untwist: { wires: [true, wireRefs(1)] },
+  'drawing-type': { type: [true, oneOf('formboard', 'circuit')] },
+  rail: { name: [true, str], side: [false, oneOf('top', 'bottom')], splices: [true, splices] },
+  'circuit-generate': {},
+  // Which sheets and cells there are depends on the document and the unit, so the plan says that.
+  'circuit-place': { unit: [true, str], sheet: [true, whole], column: [true, whole], row: [true, whole] },
+  'circuit-unplace': { unit: [false, str], all: [false, isTrue] },
+  'circuit-sheet': { sheet: [true, whole], title: [false, text], moveTo: [false, whole], remove: [false, isTrue] }
 }
 
 /** Shape-check a JSON batch (an array of ops). Semantics are `applyOps`'s job. */

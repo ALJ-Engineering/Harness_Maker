@@ -2849,7 +2849,7 @@ describe('editCircuit', () => {
 
   it('returns a refusal and changes nothing', () => {
     const before = s().doc
-    expect(s().editCircuit((d) => planSheet(d, 1, { title: 'x' }))).toEqual({ error: 'There is no sheet 1.' })
+    expect(s().editCircuit((d) => planSheet(d, 1, { title: 'x' }))).toEqual({ error: 'There is no sheet 1 (sheets: none).' })
     expect(s().doc).toBe(before)
     expect(s().past).toEqual([])
   })

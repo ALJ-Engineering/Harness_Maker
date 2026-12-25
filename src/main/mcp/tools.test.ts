@@ -24,6 +24,11 @@ describe('tool table', () => {
     for (const [op, spec] of Object.entries(SPECS)) expectSameShape(OP_SCHEMAS[op as keyof typeof SPECS], spec)
   })
 
+  it('apply_ops describes every op', () => {
+    const { description } = TOOLS.find((t) => t.name === 'apply_ops')!
+    for (const op of Object.keys(SPECS)) expect(description).toContain(`\n- ${op}`)
+  })
+
   it('edit_layout schemas match the layout grammar', () => {
     expect(Object.keys(LAYOUT_SCHEMAS).sort()).toEqual(Object.keys(LAYOUT_SPECS).sort())
     for (const [op, spec] of Object.entries(LAYOUT_SPECS)) expectSameShape(LAYOUT_SCHEMAS[op], spec)

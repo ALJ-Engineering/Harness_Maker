@@ -1,6 +1,7 @@
 import type { HarnessDocument, Id, UnitPlacement } from '../model/schema'
 import { CELL_COLUMNS } from '../model/circuitLayout'
-import type { CircuitUnits } from './units'
+import { endpointHandleId } from '../model/endpoints'
+import type { CircuitUnits, ResolvedUnit } from './units'
 
 /** How each wire appears on the PLC schematic. Computed from where its ends land. */
 export type WireClass = 'rail' | 'same-sheet' | 'cross-sheet' | 'rail-link' | 'not-drawn'
@@ -35,6 +36,15 @@ export function effectivePlacements(doc: HarnessDocument, units: CircuitUnits): 
     })
   }
   return out
+}
+
+/** The units with a wire and no cell, in the order of `units.list`. */
+export function unplacedUnits(doc: HarnessDocument, units: CircuitUnits): ResolvedUnit[] {
+  const placed = new Set(effectivePlacements(doc, units).map((p) => units.get(p.ownerId, p.unit)))
+  const wired = new Set(doc.wires.flatMap((w) => w.ends.map(endpointHandleId)))
+  return units.list.filter(
+    (u) => !placed.has(u) && u.pins.some((p) => p.endpoint && wired.has(endpointHandleId(p.endpoint)))
+  )
 }
 
 /** Every wire's class, in document order. */

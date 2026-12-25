@@ -2,13 +2,14 @@ import { existsSync } from 'fs'
 import { readFile } from 'fs/promises'
 import type { HarnessDocument } from '@shared/model/schema'
 import { emptyDocument } from '@shared/model/document'
+import { isCircuit } from '@shared/model/circuitLayout'
 import type { CliIO } from './io'
 import { resolveLibrary, libraryDirExists, type LibrarySource } from './libraryDir'
 import { loadHarness, saveHarness, openLibrary, type LibraryContext } from './session'
 import { parseOps } from './ops'
 import { applyOps } from './apply'
 import { checkDocument, formatCheck } from './check'
-import { showDocument } from './show'
+import { ONE_BOX, formatCircuit, showDocument } from './show'
 import { libraryPut, libraryShow, librarySearch, formatHit } from './library'
 import { resolveMcpPort, runMcpBridge } from './mcpBridge'
 import { exportLauncher, runExport, thisCliFile } from './exportPdf'
@@ -20,11 +21,12 @@ Usage:
   harness <command> [options]
 
 Commands:
-  new <file>                         start an empty harness file (refuses an existing one)
+  new <file> [--type circuit]        start an empty harness file (refuses an existing one)
   apply <file> <ops.json | -> [--create]
                                      apply an all-or-nothing batch of operations ('-' reads stdin)
   check <file>                       DRC findings, wiring table, connector pinouts, incomplete parts
-  show <file>                        bodies by designator with part numbers, wire count, cables
+  show <file>                        bodies by designator with part numbers, wire count, cables;
+                                     for a PLC schematic also its rails, sheets and units
   export-pdf <file> [<out.pdf>] [--tile-a4]
                                      the drawing-set PDF, as File > Export > Drawing set writes it
                                      (default <file dir>/<name>-drawing-set.pdf; starts the app headless)
@@ -40,10 +42,25 @@ Options:
   --library <dir> parts library folder (else $HARNESS_LIBRARY, else the app's setting)
   --json          print one JSON object instead of text
   --create        (apply) start a new file instead of editing one
+  --type <t>      (new) what the file is drawn as: formboard (default) or circuit, a PLC schematic
   --datasheet <x> (library put) datasheet PDF path or URL
   --picture <x>   (library put) the part's picture: a PNG or JPEG (at most 5 MB) path or URL
   --tile-a4       (export-pdf) tile the drawing page on A4 (297 mm roll only)
   --port <n>      (mcp) the app's MCP port (else $HARNESS_MCP_PORT, else the app's setting, else 47100)
+
+PLC schematic:
+  Devices are connectors, potentials are splices, connections are wires. These operations of 'apply'
+  lay them out on circuit sheets, usually in this order:
+    {"op":"drawing-type","type":"circuit"}                                   or "formboard"
+    {"op":"rail","name":"+24 V","side":"top","splices":["XP1","XP2"]}        side top or bottom; [] removes the rail
+    {"op":"circuit-generate"}                                                places every wired unit that has no place
+    {"op":"circuit-place","unit":"K1.coil","sheet":1,"column":0,"row":0}     places or moves; one past the last sheet adds one
+    {"op":"circuit-unplace","unit":"K1"}                                     or "all":true instead of "unit"
+    {"op":"circuit-sheet","sheet":2,"title":"Inputs","moveTo":1}             or "remove":true for an empty sheet
+  A unit is K1.coil, or K1 for the whole device; a splice or free terminal is its designator; a cable
+  shield is CBL1.shield:a. Sheets count from 1; a sheet has columns 0 to 9 and rows 0 to 4. The units of
+  a device come from the circuit block of its library record; without one it is a box, K1.device.
+  'show' lists the units and what is not placed, 'check' the findings, 'export-pdf' prints the sheets.
 
 Exit codes: 0 ok, 1 refused or failed, 2 usage error.
 With --json every refusal (exit 1) prints { "ok": false, "errors": [...] } on stdout; usage errors (exit 2) always go to stderr.
@@ -100,18 +117,42 @@ async function libraryFor(p: Parsed, io: CliIO): Promise<{ dir: string; source: 
 /** A configured folder that is not there would list as an EMPTY library (every part "not in library"). */
 const missingLibrary = (dir: string): string => `parts library folder ${dir} does not exist`
 
+/**
+ * The library of a command that also works without one. `why` says why there is none:
+ * no folder is set, or the folder that is set is not there.
+ */
+async function optionalLibrary(
+  p: Parsed,
+  io: CliIO
+): Promise<{ lib: LibraryContext } | { lib: null; why: 'unset' | 'missing'; text: string } | { error: string }> {
+  const libRef = await libraryFor(p, io)
+  if (!libRef) return { lib: null, why: 'unset', text: NO_LIBRARY.replace('harness: ', '') }
+  if (!libRef.exists) return { lib: null, why: 'missing', text: missingLibrary(libRef.dir) }
+  try {
+    return { lib: await openLibrary(libRef.dir) }
+  } catch (e) {
+    return { error: `cannot open parts library ${libRef.dir}: ${(e as Error).message}` }
+  }
+}
+
 const asJson = (p: Parsed) => p.flags.get('json') === true
 
 const newCmd: Command = async (args, io) => {
-  const p = parseArgs(args, ['library'])
+  const p = parseArgs(args, ['library', 'type'])
   if ('error' in p) return usageError(io, p.error)
   if (p.positional.length !== 1) return usageError(io, 'new needs exactly one <file>')
+  const type = p.flags.get('type') ?? 'formboard'
+  if (type !== 'formboard' && type !== 'circuit')
+    return usageError(io, `--type must be formboard or circuit, not '${type}'`)
   const [file] = p.positional
   if (existsSync(file)) {
     return refuse(asJson(p), io, [`${file} already exists; new will not overwrite it`])
   }
+  const doc = emptyDocument()
+  // A formboard file has no `type`, as before there was one.
+  if (type === 'circuit') doc.drawing.type = type
   try {
-    await saveHarness(file, emptyDocument())
+    await saveHarness(file, doc)
   } catch (e) {
     return refuse(asJson(p), io, [`cannot write ${file}: ${(e as Error).message}`])
   }
@@ -204,17 +245,11 @@ const checkCmd: Command = async (args, io) => {
   const loaded = await open(p.positional[0], io, asJson(p))
   if (!loaded) return 1
   const { doc } = loaded
-  const libRef = await libraryFor(p, io)
-  let lib: LibraryContext | null = null
-  const notes: string[] = []
-  if (libRef && !libRef.exists) notes.push(`${missingLibrary(libRef.dir)}; incomplete parts were not computed`)
-  else if (libRef) {
-    try {
-      lib = await openLibrary(libRef.dir)
-    } catch (e) {
-      return refuse(asJson(p), io, [`cannot open parts library ${libRef.dir}: ${(e as Error).message}`])
-    }
-  }
+  const opened = await optionalLibrary(p, io)
+  if ('error' in opened) return refuse(asJson(p), io, [opened.error])
+  const { lib } = opened
+  // `formatCheck` itself says that no folder is set.
+  const notes = !opened.lib && opened.why === 'missing' ? [`${opened.text}; incomplete parts were not computed`] : []
   const images = lib ? await libraryPictures(lib.dir, doc) : {}
   const result = { ...checkDocument(doc, lib, images), repairs: loaded.repairs, migrated: loaded.migrated, notes }
   io.out(asJson(p) ? JSON.stringify(result) : formatCheck(result))
@@ -227,19 +262,26 @@ const showCmd: Command = async (args, io) => {
   if (p.positional.length !== 1) return usageError(io, 'show needs exactly one <file>')
   const loaded = await open(p.positional[0], io, asJson(p))
   if (!loaded) return 1
-  const { bodies, wireCount, cables } = showDocument(loaded.doc)
+  // Only a schematic needs the library: it says which units a device has.
+  const opened = isCircuit(loaded.doc) ? await optionalLibrary(p, io) : null
+  if (opened && 'error' in opened) return refuse(asJson(p), io, [opened.error])
+  const notes = opened && !opened.lib ? [`${opened.text}; ${ONE_BOX}`] : []
+  const result = showDocument(loaded.doc, opened?.lib?.catalog)
   if (asJson(p)) {
-    io.out(JSON.stringify({ bodies, wireCount, cables }))
+    io.out(JSON.stringify({ ...result, ...(notes.length ? { notes } : {}) }))
     return 0
   }
-  const lines = bodies.map((b) => `${b.designator.padEnd(6)} ${b.kind.padEnd(10)} ${b.partNumber || '(no part)'}`)
-  if (!lines.length) lines.push('(no bodies)')
+  const { bodies, wireCount, cables, circuit } = result
+  const lines = notes.map((n) => `note: ${n}`)
+  lines.push(...bodies.map((b) => `${b.designator.padEnd(6)} ${b.kind.padEnd(10)} ${b.partNumber || '(no part)'}`))
+  if (!bodies.length) lines.push('(no bodies)')
   lines.push(`wires: ${wireCount}`)
   lines.push(
     cables.length
       ? `cables: ${cables.map((c) => `${c.name} (${c.partNumber || 'no part'}, ${c.cores} cores)`).join(', ')}`
       : 'cables: none'
   )
+  if (circuit) lines.push(...formatCircuit(circuit))
   io.out(lines.join('\n'))
   return 0
 }

@@ -1,15 +1,20 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from 'fs'
+import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { circuitFixture, generatedFixture } from '@shared/circuit/fixture'
+import { circuitFindings } from '@shared/circuit/findings'
+import { layoutCircuit } from '@shared/circuit/layout'
+import { serializeDocument } from '@shared/model/serialize'
 import { newLibraryPart, type LibraryPart } from '@shared/parts/librarySchema'
 import { emptyDocument } from '@shared/model/document'
 import { wiringTable } from '@shared/print/tableData'
 import type { HarnessDocument } from '@shared/model/schema'
 import type { LibraryContext } from './session'
-import { loadHarness, saveHarness } from './session'
+import { loadHarness, openLibrary, saveHarness } from './session'
 import { applyOps } from './apply'
 import { parseOps, type Op } from './ops'
+import { showDocument, type ShowCircuit } from './show'
 import { full, makeLibrary } from './testLibrary'
 import { useHarnessStore } from '../renderer/src/store'
 
@@ -796,5 +801,363 @@ describe('twist / untwist', () => {
       error: "op #1 (twist): 'endFraction' must be a number from 0 to 1"
     })
     expect(parseOps([{ op: 'untwist', wires: [{ from: 'X1:1' }] }])).toEqual({ error: "op #1 (untwist): 'wires' [0] missing 'to'" })
+  })
+})
+
+describe('PLC schematic operations', () => {
+  const RAIL_OPS: Op[] = [
+    { op: 'rail', name: 'L1', splices: ['XL1'] },
+    { op: 'rail', name: 'L2', splices: ['XL2'] },
+    { op: 'rail', name: 'L3', splices: ['XL3'] },
+    { op: 'rail', name: '+24 V', side: 'top', splices: ['XP1', 'XP2'] },
+    { op: 'rail', name: 'PE', side: 'bottom', splices: ['XPE'] },
+    { op: 'rail', name: '0 V', side: 'bottom', splices: ['XM1'] }
+  ]
+  const setUp: Op[] = [{ op: 'drawing-type', type: 'circuit' }, ...RAIL_OPS, { op: 'circuit-generate' }]
+
+  /** The fixture's library, but for the records of `without`. */
+  beforeEach(async () => void (lib = await makeLibrary(tmp, circuitFixture().parts, [])))
+  const libraryWithout = async (...without: string[]): Promise<void> => {
+    for (const pn of without) rmSync(join(lib.dir, 'parts', `${pn}.json`))
+    lib = await openLibrary(lib.dir)
+  }
+  const write = (doc: HarnessDocument): void => writeFileSync(file, serializeDocument(doc))
+  /** The machine drawn as a formboard, with no rails and no layout. */
+  const unlaid = (): HarnessDocument => {
+    const { doc } = circuitFixture()
+    delete doc.circuit
+    delete doc.drawing.type
+    return doc
+  }
+  /** The generated machine on disk, after `mutate`. */
+  const laid = (mutate: (d: HarnessDocument) => void = () => {}): void => {
+    const { doc } = generatedFixture()
+    mutate(doc)
+    write(doc)
+  }
+  const shown = async (): Promise<ShowCircuit> => showDocument(await docOnDisk(), lib.catalog).circuit!
+  /** `K1.coil` → `3.0 r1`. */
+  const cellsOf = (c: ShowCircuit): Record<string, string> =>
+    Object.fromEntries(c.sheets.flatMap((s) => s.units.map((u) => [u.unit, `${s.number}.${u.column} r${u.row}`])))
+  const summaryOf = (r: Awaited<ReturnType<typeof applyOps>>): string[] => {
+    if (!r.ok) throw new Error(r.errors.join('; '))
+    return r.summary
+  }
+  /** The refusal of one op on the file as it is, which must stay byte-identical. */
+  const refusal = async (op: Op): Promise<string[]> => {
+    const before = readFileSync(file)
+    const errors = errorsOf(await edit([{ op: 'drawing-type', type: 'formboard' }, op]))
+    expect(readFileSync(file).equals(before)).toBe(true)
+    return errors.map((e) => e.replace(`op #2 (${op.op}): `, ''))
+  }
+
+  it('one batch turns a wired harness into a schematic, and says what each op did', async () => {
+    write(unlaid())
+    expect(summaryOf(await edit(setUp))).toEqual([
+      'Drawing type is circuit.',
+      'Rail L1 (top): XL1.',
+      'Rail L2 (top): XL2.',
+      'Rail L3 (top): XL3.',
+      'Rail +24 V (top): XP1, XP2.',
+      'Rail PE (bottom): XPE.',
+      'Rail 0 V (bottom): XM1.',
+      'Placed 16 units, 4 new sheets. Boxes: H1 (EX-LAMP).'
+    ])
+    const { doc } = generatedFixture()
+    expect(await shown()).toEqual(showDocument(doc, lib.catalog).circuit)
+    expect(Object.keys(cellsOf(await shown()))).toHaveLength(16)
+    expect((await loadHarness(file)).repairs).toEqual([])
+    // Nothing is left to do, and doing it again changes no byte.
+    const text = readFileSync(file, 'utf8')
+    expect(summaryOf(await edit(setUp)).at(-1)).toBe('Nothing to place.')
+    expect(readFileSync(file, 'utf8')).toBe(text)
+  })
+
+  it('switching to a schematic and back leaves the file byte-identical', async () => {
+    write(unlaid())
+    const text = readFileSync(file, 'utf8')
+    await edit([{ op: 'drawing-type', type: 'circuit' }])
+    expect(readFileSync(file, 'utf8')).not.toBe(text)
+    await edit([{ op: 'drawing-type', type: 'formboard' }])
+    expect(readFileSync(file, 'utf8')).toBe(text)
+  })
+
+  it('Generate reports what it could not place', async () => {
+    const doc = unlaid()
+    doc.connectors.push({
+      id: 'conn-X9',
+      designator: 'X9',
+      cavities: Array.from({ length: 61 }, (_, i) => ({ id: `x9-${i}`, position: String(i + 1), status: 'populated' as const }))
+    })
+    doc.wires.push({ ...doc.wires[0], id: 'x9', ends: [{ type: 'splice', spliceId: 'splice-XP1' }, { type: 'cavity', cavityId: 'x9-0' }] })
+    write(doc)
+    expect(summaryOf(await edit(setUp)).at(-1)).toContain('Not placed, too big for a sheet: X9.device.')
+    expect((await shown()).unplaced).toEqual(['X9.device'])
+  })
+
+  it('places, moves and unplaces units by name, and edits sheets', async () => {
+    write(unlaid())
+    const summary = summaryOf(
+      await edit([
+        { op: 'drawing-type', type: 'circuit' },
+        { op: 'circuit-place', unit: 'K1.coil', sheet: 1, column: 0, row: 0 },
+        { op: 'circuit-place', unit: 'K1.aux', sheet: 1, column: 1, row: 0 },
+        { op: 'circuit-place', unit: 'XP1', sheet: 2, column: 0, row: 0 },
+        { op: 'circuit-place', unit: 'S1', sheet: 2, column: 1, row: 0 },
+        { op: 'circuit-place', unit: 'CBL1', sheet: 2, column: 2, row: 0 },
+        { op: 'circuit-place', unit: 'K1.coil', sheet: 2, column: 9, row: 4 },
+        { op: 'circuit-sheet', sheet: 2, title: 'Coils', moveTo: 1 },
+        { op: 'circuit-unplace', unit: 'K1' },
+        { op: 'circuit-sheet', sheet: 2, remove: true }
+      ])
+    )
+    expect(summary).toEqual([
+      'Drawing type is circuit.',
+      'Placed K1.coil on sheet 1 (new), column 0, row 0.',
+      'Placed K1.aux on sheet 1, column 1, row 0.',
+      'Placed XP1 on sheet 2 (new), column 0, row 0.',
+      'Placed S1.b on sheet 2, column 1, row 0.',
+      'Placed CBL1.shield:a on sheet 2, column 2, row 0.',
+      'Placed K1.coil on sheet 2, column 9, row 4.',
+      'Sheet 2 is now sheet 1: Coils.',
+      'Unplaced K1.',
+      'Removed sheet 2.'
+    ])
+    expect((await shown()).sheets).toEqual([
+      {
+        number: 1,
+        title: 'Coils',
+        units: [
+          { unit: 'XP1', column: 0, row: 0 },
+          { unit: 'S1.b', column: 1, row: 0 },
+          { unit: 'CBL1.shield:a', column: 2, row: 0 }
+        ]
+      }
+    ])
+    expect(summaryOf(await edit([{ op: 'circuit-unplace', all: true }]))).toEqual(['Removed every placement and sheet.'])
+    expect(summaryOf(await edit([{ op: 'circuit-unplace', all: true }]))).toEqual(['No unit is placed, and there are no sheets.'])
+    expect((await shown()).sheets).toEqual([])
+  })
+
+  it('every refusal names the op, what is wrong and what there is, and leaves the file as it was', async () => {
+    laid((d) => {
+      d.connectors.push({ id: 'dup', designator: 'S1', cavities: [] })
+      d.splices.push({ id: 'sp-dup', designator: 'B1', kind: 'clip' })
+      d.cables.push({ id: 'cable-2', name: 'CBL2', coreWireIds: [d.wires[0].id] })
+      d.circuit!.placements = d.circuit!.placements.filter((p) => p.ownerId !== 'conn-U1' || p.unit !== 'power')
+    })
+    const place = (unit: string, sheet = 1, column = 9, row = 0): Op => ({ op: 'circuit-place', unit, sheet, column, row })
+    const cases: [Op, string][] = [
+      [{ op: 'rail', name: 'N', splices: ['XP9', 'K1'] }, "no splice 'XP9' (splices: XL1, XL2, XL3, XP1, XP2, XPE, XM1, B1)"],
+      [{ op: 'rail', name: 'N', splices: ['K1'] }, 'K1 is a connector; a rail is made of splices'],
+      [{ op: 'rail', name: 'N', splices: ['B1'] }, "designator 'B1' names more than one body"],
+      [{ op: 'rail', name: '+24 V', splices: ['XP1', 'XP1'] }, 'XP1 is listed twice.'],
+      [{ op: 'rail', name: 'N', splices: ['XM1'] }, 'XM1 is already in rail 0 V. Take it out of that rail first.'],
+      [{ op: 'rail', name: 'N', splices: [] }, 'There is no rail named N (rails: L1, L2, L3, +24 V, PE, 0 V).'],
+      [place('K9.coil'), "no body or cable 'K9' (have: Q1, K1, U1, M1, A1, S1, B1, H1, S1, XL1, XL2, XL3, XP1, XP2, XPE, XM1, B1, CBL1, CBL2)"],
+      [place('K1.nope'), "K1 has no unit 'nope' (units: K1.coil, K1.main, K1.aux)"],
+      [place('K1'), 'K1 has 3 units; name one: K1.coil, K1.main, K1.aux'],
+      [place('K1:coil'), "'K1:coil' is not a unit; write <designator>.<unit>, <designator> or <cable>.shield:<a|b>"],
+      [place('S1.b'), "'S1' names 2 bodies/cables; cannot tell which one is meant"],
+      [place('XP1'), 'XP1 is in rail +24 V, so it has no cell of its own.'],
+      [place('CBL2'), 'CBL2 has no unit: no wire ends on its shield'],
+      [place('K1.coil', 6), 'Sheet must be 1 to 5; 5 adds a sheet.'],
+      [place('K1.coil', 0), 'Sheet must be 1 to 5; 5 adds a sheet.'],
+      [place('K1.coil', 1, 10), 'K1.coil does not fit there: columns are 0 to 9 and rows 0 to 4.'],
+      [place('K1.coil', 1, 0, -1), 'K1.coil does not fit there: columns are 0 to 9 and rows 0 to 4.'],
+      [place('U1.power', 1, 9), 'U1.power does not fit there: it takes 2 columns, so it can start in columns 0 to 8 and rows 0 to 4.'],
+      [place('K1.coil', 1, 1, 0), 'Q1.main is already there.'],
+      [{ op: 'circuit-unplace' }, 'give either unit or all: true'],
+      [{ op: 'circuit-unplace', unit: 'K1', all: true }, 'give either unit or all: true, not both'],
+      [{ op: 'circuit-unplace', unit: 'K9' }, "no body or cable 'K9' (have: Q1, K1, U1, M1, A1, S1, B1, H1, S1, XL1, XL2, XL3, XP1, XP2, XPE, XM1, B1, CBL1, CBL2)"],
+      [{ op: 'circuit-unplace', unit: 'K1.nope' }, "K1 has no unit 'nope' (units: K1.coil, K1.main, K1.aux)"],
+      [{ op: 'circuit-unplace', unit: 'XP1' }, 'XP1 is in rail +24 V, so it has no cell of its own.'],
+      [{ op: 'circuit-unplace', unit: 'CBL1.shield:b' }, "CBL1 has no unit 'shield:b' (units: CBL1.shield:a)"],
+      [{ op: 'circuit-sheet', sheet: 5, title: 'x' }, 'There is no sheet 5 (sheets: 1 to 4).'],
+      [{ op: 'circuit-sheet', sheet: 1, moveTo: 5 }, 'A sheet can only move to 1 to 4.'],
+      [{ op: 'circuit-sheet', sheet: 1, remove: true }, 'Sheet 1 is not empty. Unplace its units first.'],
+      [{ op: 'circuit-sheet', sheet: 1, remove: true, title: 'x' }, 'A removed sheet takes no title or new place.'],
+      [{ op: 'circuit-sheet', sheet: 1 }, 'nothing to do (give title, moveTo or remove)']
+    ]
+    for (const [op, message] of cases) expect((await refusal(op))[0], JSON.stringify(op)).toBe(message)
+    // Every bad splice is named, not only the first.
+    expect(await refusal(cases[0][0])).toHaveLength(2)
+  })
+
+  it('says which cells a wide unit takes', async () => {
+    const wide = newLibraryPart('connector', 'EX-WIDE')
+    wide.connector = {
+      cavities: ['1', '2', '3', '4'].map((position) => ({ position })),
+      circuit: { units: [{ key: 'w', symbol: 'box', top: ['1', '2', '3', '4'] }] }
+    }
+    lib = await makeLibrary(tmp, [wide], [])
+    laid((d) => {
+      d.connectors.push({ id: 'conn-W1', designator: 'W1', housing: { partNumber: 'EX-WIDE' }, cavities: [] })
+    })
+    expect(summaryOf(await edit([{ op: 'circuit-place', unit: 'W1', sheet: 1, column: 6, row: 1 }]))).toEqual([
+      'Placed W1.w on sheet 1, column 6, row 1.'
+    ])
+    expect(await refusal({ op: 'circuit-place', unit: 'K1.coil', sheet: 1, column: 7, row: 1 })).toEqual([
+      'W1.w is already there: it takes columns 6 to 7 and row 1.'
+    ])
+  })
+
+  it('every name that show prints can be unplaced and placed again', async () => {
+    laid((d) => {
+      d.connectors[0].designator = 'Q1.2'
+      d.freeTerminals.push({ id: 'ft', designator: 'T1', kind: 'ring' })
+      d.wires.push({ ...d.wires[0], id: 't1', ends: [{ type: 'freeTerminal', terminalId: 'ft' }, { type: 'cavity', cavityId: 'cav-A1-I3' }] })
+      d.circuit!.rails = d.circuit!.rails.filter((r) => r.name !== 'PE')
+    })
+    const before = await shown()
+    expect(before.unplaced).toEqual(['A1.i3', 'T1', 'XPE'])
+    for (const unit of before.unplaced) {
+      const r = await edit([{ op: 'circuit-place', unit, sheet: 5, column: 0, row: 0 }])
+      expect(summaryOf(r), unit).toEqual([`Placed ${unit} on sheet 5 (new), column 0, row 0.`])
+      expect((await shown()).unplaced).not.toContain(unit)
+      summaryOf(await edit([{ op: 'circuit-unplace', unit }, { op: 'circuit-sheet', sheet: 5, remove: true }]))
+    }
+    expect(await shown()).toEqual(before)
+    const cells = before.sheets.flatMap((s) => s.units.map((u) => ({ ...u, sheet: s.number })))
+    expect(cells.map((c) => c.unit)).toEqual(expect.arrayContaining(['Q1.2.main', 'CBL1.shield:a', 'H1.device']))
+    for (const { unit, sheet, column, row } of cells) {
+      expect(summaryOf(await edit([{ op: 'circuit-unplace', unit }])), unit).toEqual([`Unplaced ${unit}.`])
+      expect(cellsOf(await shown())).not.toHaveProperty([unit])
+      expect((await shown()).unplaced, unit).toContain(unit)
+      summaryOf(await edit([{ op: 'circuit-place', unit, sheet, column, row }]))
+      expect(await shown(), unit).toEqual(before)
+    }
+  })
+
+  describe('when a record is gone', () => {
+    beforeEach(async () => {
+      laid()
+      await libraryWithout('EX-CONTACTOR')
+    })
+
+    it('unplaces the units Generate names, one by one or as a device, and then generates', async () => {
+      const before = await shown()
+      const [error] = await refusal({ op: 'circuit-generate' })
+      expect(error).toMatch(/^Generate stopped: .*unplace K1 first\.$/)
+      const named = [...error.matchAll(/K1\.\w+/g)].map(([name]) => name)
+      expect(named).toEqual(['K1.aux', 'K1.coil', 'K1.main'])
+      expect(Object.keys(cellsOf(before))).toEqual(expect.arrayContaining(named))
+      const oneByOne: Op[] = named.map((unit) => ({ op: 'circuit-unplace', unit }))
+      expect(summaryOf(await edit([...oneByOne, { op: 'circuit-generate' }]))).toEqual([
+        'Unplaced K1.aux.',
+        'Unplaced K1.coil.',
+        'Unplaced K1.main.',
+        'Placed 1 unit, 0 new sheets. Boxes: K1 (EX-CONTACTOR).'
+      ])
+      laid()
+      expect(summaryOf(await edit([{ op: 'circuit-unplace', unit: 'K1' }]))).toEqual(['Unplaced K1.'])
+      expect(Object.keys(cellsOf(await shown())).filter((name) => name.startsWith('K1'))).toEqual([])
+    })
+
+    it('says so when a unit is not known for that reason', async () => {
+      const place: Op = { op: 'circuit-place', unit: 'K1.coil', sheet: 1, column: 9, row: 0 }
+      expect(await refusal(place)).toEqual(["K1 has no unit 'coil' (units: K1.device); EX-CONTACTOR: not in library"])
+      expect(await refusal({ op: 'circuit-unplace', unit: 'K1.nope' })).toEqual([
+        "K1 has no unit 'nope' (units: K1.device, K1.main, K1.coil, K1.aux); EX-CONTACTOR: not in library"
+      ])
+      writeFileSync(join(lib.dir, 'parts', 'EX-CONTACTOR.json'), '{')
+      lib = await openLibrary(lib.dir)
+      expect((await refusal(place))[0]).toMatch(/; EX-CONTACTOR: present but unreadable: /)
+    })
+
+    it('unplaces the box that stands for the device where the drawing names it', async () => {
+      // K1's box stands in the cell of its first stored unit: sheet 1, column 1, row 1.
+      expect(await refusal({ op: 'circuit-place', unit: 'A1.i3', sheet: 1, column: 1, row: 1 })).toEqual([
+        'K1.device is already there: it takes columns 1 to 2 and row 1.'
+      ])
+      expect(summaryOf(await edit([{ op: 'circuit-unplace', unit: 'K1.device' }]))).toEqual(['Unplaced K1.'])
+      expect((await shown()).unplaced).toEqual(['K1.device'])
+    })
+  })
+
+  it('accepts every unit name in the findings', async () => {
+    laid((d) => {
+      d.circuit!.placements = d.circuit!.placements.filter((p) => p.unit !== 'coil' && p.unit !== 'shield:a')
+      d.circuit!.placements.push({ ownerId: 'conn-S1', unit: 'old', sheetId: d.circuit!.sheets[0].id, column: 9, row: 4 })
+    })
+    const doc = await docOnDisk()
+    const findings = circuitFindings(doc, layoutCircuit(doc, lib.catalog))
+    const unplaced = findings.filter((f) => f.ruleId === 'circuit-unit-not-placed').map((f) => f.message.split(' ')[0])
+    expect(unplaced).toEqual(['CBL1.shield:a', 'K1.coil'])
+    expect((await shown()).unplaced).toEqual(unplaced)
+    for (const [column, unit] of unplaced.entries())
+      summaryOf(await edit([{ op: 'circuit-place', unit, sheet: 5, column, row: 0 }]))
+    // The unit its part does not have is listed too: it keeps the sheet from being empty.
+    expect(cellsOf(await shown())).toHaveProperty(['S1.old'], '1.9 r4')
+    expect(findings.map((f) => f.message)).toContain('S1: EX-BUTTON has no unit old, so nothing is drawn in its place')
+    expect(summaryOf(await edit([{ op: 'circuit-unplace', unit: 'S1.old' }]))).toEqual(['Unplaced S1.old.'])
+  })
+
+  it('refuses a name that is a device and a unit at once', async () => {
+    laid((d) => void (d.connectors.find((c) => c.designator === 'H1')!.designator = 'K1.coil'))
+    expect(await refusal({ op: 'circuit-unplace', unit: 'K1.coil' })).toEqual([
+      "'K1.coil' is a body and also a unit of K1; name the device's own units (K1.coil.device), or change its designator"
+    ])
+    expect(summaryOf(await edit([{ op: 'circuit-unplace', unit: 'K1.coil.device' }]))).toEqual(['Unplaced K1.coil.device.'])
+    laid((d) => void d.splices.push({ id: 'sp', designator: 'K1.coil', kind: 'clip' }))
+    expect(await refusal({ op: 'circuit-place', unit: 'K1.coil', sheet: 1, column: 9, row: 0 })).toEqual([
+      "'K1.coil' is a body and also a unit of K1; change its designator"
+    ])
+  })
+
+  it('what an op removes also leaves the rails and the sheets', async () => {
+    laid((d) => {
+      d.splices.push({ id: 'splice-XJ', designator: 'XJ', kind: 'clip' })
+      d.circuit!.placements.push({ ownerId: 'splice-XJ', unit: 'self', sheetId: d.circuit!.sheets[0].id, column: 9, row: 0 })
+    })
+    const r = await edit([
+      { op: 'remove', ref: 'XP2' },
+      { op: 'remove', ref: 'XPE' },
+      { op: 'remove', ref: 'XJ' },
+      { op: 'remove', ref: 'K1' },
+      { op: 'remove', ref: 'CBL1' }
+    ])
+    expect(r.ok).toBe(true)
+    const { doc, migrated, repairs } = await loadHarness(file)
+    expect({ migrated, repairs }).toEqual({ migrated: [], repairs: [] })
+    const { rails } = await shown()
+    expect(rails.map((x) => `${x.name}: ${x.splices.join()}`)).toEqual(['L1: XL1', 'L2: XL2', 'L3: XL3', '+24 V: XP1', '0 V: XM1'])
+    expect(doc.circuit!.placements.map((p) => p.ownerId).filter((id) => ['splice-XJ', 'conn-K1', 'cable-CBL1'].includes(id))).toEqual([])
+    expect(doc.circuit!.sheets).toHaveLength(4)
+  })
+
+  it('a splice taken into a rail leaves its sheet', async () => {
+    laid((d) => {
+      d.circuit!.rails = d.circuit!.rails.filter((x) => x.name !== 'PE')
+      d.circuit!.placements.push({ ownerId: 'splice-XPE', unit: 'self', sheetId: d.circuit!.sheets[0].id, column: 9, row: 0 })
+    })
+    expect(cellsOf(await shown())).toHaveProperty('XPE')
+    expect((await edit([{ op: 'rail', name: 'PE', splices: ['XPE'] }])).ok).toBe(true)
+    expect(cellsOf(await shown())).not.toHaveProperty('XPE')
+  })
+
+  it('notes a layout made while the drawing type is formboard', async () => {
+    write(unlaid())
+    const note =
+      "note: the drawing type is formboard, so the schematic is not shown or printed; the operation drawing-type with type 'circuit' changes that"
+    expect(summaryOf(await edit([RAIL_OPS[0]]))).toEqual(['Rail L1 (top): XL1.', note])
+    // Not when the batch sets the type itself, and not for the other ops.
+    expect(summaryOf(await edit([RAIL_OPS[1], { op: 'drawing-type', type: 'formboard' }]))).toHaveLength(2)
+    expect(summaryOf(await edit([{ op: 'remove', ref: 'H1' }]))).toHaveLength(1)
+  })
+
+  it('parseOps checks the shapes', () => {
+    const error = (op: object): unknown => (parseOps([op]) as { error: string }).error
+    expect(parseOps(setUp)).toEqual(setUp)
+    expect(error({ op: 'drawing-type', type: 'plan' })).toBe("op #1 (drawing-type): 'type' must be one of 'formboard', 'circuit'")
+    expect(error({ op: 'rail', name: 'N' })).toBe("op #1 (rail): missing 'splices'")
+    expect(error({ op: 'rail', name: ' ', splices: [] })).toBe("op #1 (rail): 'name' must be a non-empty string")
+    expect(error({ op: 'rail', name: 'N', side: 'left', splices: [] })).toContain("'side' must be one of 'top', 'bottom'")
+    expect(error({ op: 'rail', name: 'N', splices: 'XP1' })).toContain("'splices' must be an array of splice designators")
+    expect(error({ op: 'rail', name: 'N', splices: ['XP1', 2] })).toContain("'splices' must be an array of splice designators")
+    expect(error({ op: 'circuit-place', unit: 'K1', sheet: 1, column: 0.5, row: 0 })).toContain("'column' must be a whole number")
+    expect(error({ op: 'circuit-unplace', all: false })).toBe("op #1 (circuit-unplace): 'all' must be true, or left out")
+    expect(error({ op: 'circuit-sheet', sheet: 1, title: 3 })).toContain("'title' must be a string")
+    expect(error({ op: 'circuit-generate', sheet: 1 })).toBe("op #1 (circuit-generate): unknown field 'sheet'")
   })
 })

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { emptyDocument } from '@shared/model/document'
 import type { HarnessDocument } from '@shared/model/schema'
-import { parseEndRef, resolveEndRef } from './refs'
+import { parseEndRef, parseUnitRef, resolveEndRef } from './refs'
 
 function doc(): HarnessDocument {
   const d = emptyDocument()
@@ -61,5 +61,54 @@ describe('resolveEndRef', () => {
   it('refuses an unknown cable or one without a shield', () => {
     expect(r('CAN-2:shield:a')).toEqual({ error: expect.stringContaining("no cable 'CAN-2'") })
     expect(r('PWR:shield:a')).toEqual({ error: expect.stringContaining('PWR has no shield') })
+  })
+})
+
+describe('parseUnitRef', () => {
+  /** X1, the device X1.2, SP1, T1 and the cables CAN-1 and PWR. */
+  const withDots = (): HarnessDocument => {
+    const d = doc()
+    d.connectors.push({ id: 'c2', designator: 'X1.2', cavities: [] })
+    return d
+  }
+  const r = (s: string, d = withDots()) => parseUnitRef(d, s)
+
+  it('names a unit, a whole device, a splice, a free terminal and a shield', () => {
+    expect(r('X1.coil')).toEqual({ ownerId: 'c1', unit: 'coil' })
+    expect(r('X1')).toEqual({ ownerId: 'c1' })
+    expect(r('SP1')).toEqual({ ownerId: 's1' })
+    expect(r('T1')).toEqual({ ownerId: 't1' })
+    expect(r('CAN-1.shield:a')).toEqual({ ownerId: 'k1', unit: 'shield:a' })
+    expect(r('CAN-1')).toEqual({ ownerId: 'k1' })
+  })
+
+  it('tries a designator with a dot whole first, then splits at the last dot', () => {
+    expect(r('X1.2')).toEqual({ ownerId: 'c2' })
+    expect(r('X1.2.coil')).toEqual({ ownerId: 'c2', unit: 'coil' })
+    // Without that device it is unit 2 of X1.
+    expect(r('X1.2', doc())).toEqual({ ownerId: 'c1', unit: '2' })
+  })
+
+  it('refuses a name that is nothing, and says what there is', () => {
+    const have = '(have: X1, X1.2, T1, SP1, CAN-1, PWR)'
+    expect(r('K1.coil')).toEqual({ error: `no body or cable 'K1' ${have}` })
+    expect(r('K1')).toEqual({ error: `no body or cable 'K1' ${have}` })
+    expect(r('x1.coil')).toEqual({ error: `no body or cable 'x1' ${have}` })
+    for (const s of ['X1:coil', 'CAN-1:shield:a', 'X1.', '.coil', '.'])
+      expect(r(s), s).toEqual({ error: `'${s}' is not a unit; write <designator>.<unit>, <designator> or <cable>.shield:<a|b>` })
+    expect(r('a', emptyDocument())).toEqual({ error: "no body or cable 'a' (have: none)" })
+  })
+
+  it('refuses a name of two bodies, but tells a shield from a device of the same name', () => {
+    const d = withDots()
+    d.splices.push({ id: 's2', designator: 'X1', kind: 'butt' })
+    const two = { error: "'X1' names 2 bodies/cables; cannot tell which one is meant" }
+    expect(r('X1', d)).toEqual(two)
+    expect(r('X1.coil', d)).toEqual(two)
+    const same = withDots()
+    same.cables[0].name = 'X1'
+    expect(r('X1.shield:a', same)).toEqual({ ownerId: 'k1', unit: 'shield:a' })
+    expect(r('X1.coil', same)).toEqual({ ownerId: 'c1', unit: 'coil' })
+    expect(r('X1', same)).toHaveProperty('error')
   })
 })

@@ -1,15 +1,16 @@
 import type { EntityRef } from '@shared/drc'
 import type { Id, RouteNode, SheetConfig, TitleBlock, Vec2 } from '@shared/model/schema'
 import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, isRollPaper, plotterMinLengthMm } from '@shared/model/schema'
+import { isCircuit } from '@shared/model/circuitLayout'
 import { computeFormboard } from '@shared/model/formboard'
 import { serializeDocument } from '@shared/model/serialize'
 import type { PartImages } from '@shared/print/picture'
 import type { ToolOutcome } from '@shared/mcp'
 import { useHarnessStore } from '../store'
-import { obj, oneOf, parseBatch, parseOps, str, type Check, type FieldSpec } from '../../../cli/ops'
+import { obj, oneOf, parseBatch, parseOps, str, text, type Check, type FieldSpec } from '../../../cli/ops'
 import { runOps } from '../../../cli/batch'
 import { checkDocument } from '../../../cli/check'
-import { showDocument } from '../../../cli/show'
+import { ONE_BOX, showDocument } from '../../../cli/show'
 import { repairsOnReload } from '../../../cli/repairs'
 import type { LibraryContext } from '../../../cli/libraryContext'
 
@@ -44,7 +45,6 @@ const refuse = (...errors: string[]): ToolOutcome => ({ ok: false, errors })
 const done = (result: unknown): ToolOutcome => ({ ok: true, result })
 
 const num: Check = (v) => (typeof v === 'number' && Number.isFinite(v) ? null : 'must be a finite number')
-const text: Check = (v) => (typeof v === 'string' ? null : 'must be a string')
 const list: Check = (v) => (Array.isArray(v) ? null : 'must be an array')
 const lengthOrNull: Check = (v) =>
   v === null || (typeof v === 'number' && Number.isFinite(v) && v > 0) ? null : 'must be a length in mm above 0, or null to clear it'
@@ -99,7 +99,7 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
   try {
     switch (name) {
       case 'get_document':
-        return getDocument()
+        return await getDocument(ctx)
       case 'get_layout':
         return getLayout()
       case 'check':
@@ -123,14 +123,17 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
 
 // ── reads ──────────────────────────────────────────────────────────────────
 
-function getDocument(): ToolOutcome {
+async function getDocument(ctx: ToolContext): Promise<ToolOutcome> {
+  // Only a schematic needs the library, which is listed anew on every call.
+  const lib = isCircuit(S().doc) ? await ctx.library() : null
   const { doc, filePath, dirty } = S()
   return done({
     filePath,
     dirty,
     sheet: doc.drawing.sheet,
     titleBlock: doc.drawing.titleBlock ?? {},
-    ...showDocument(doc)
+    ...showDocument(doc, lib?.catalog),
+    ...(isCircuit(doc) && !lib ? { notes: [`no parts library folder is set; ${ONE_BOX}`] } : {})
   })
 }
 

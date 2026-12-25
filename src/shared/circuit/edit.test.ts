@@ -102,8 +102,10 @@ describe('planRail', () => {
     expect(rail('  ', ['splice-XP1'])).toBe('A rail needs a name.')
     expect(rail('N', ['nope'])).toBe('No splice has the id nope.')
     expect(rail('+24 V', ['splice-XP1', 'splice-XP1'])).toBe('XP1 is listed twice.')
-    expect(rail('N', ['splice-XM1'])).toBe('XM1 is already in rail 0 V.')
-    expect(rail('N', [])).toBe('There is no rail named N.')
+    expect(rail('N', ['splice-XM1'])).toBe('XM1 is already in rail 0 V. Take it out of that rail first.')
+    expect(rail('N', [])).toBe('There is no rail named N (rails: L1, L2, L3, +24 V, PE, 0 V).')
+    delete doc.circuit
+    expect(rail('N', [])).toBe('There is no rail named N (rails: none).')
   })
 })
 
@@ -132,7 +134,7 @@ describe('planPlace', () => {
   it('refuses an occupied cell and names what is there', () => {
     const doc = circuitFixture().doc
     const on = run(doc, place(doc, 'conn-U1', 'power', 1, 2, 0))
-    expect(errorOf(place(on, 'conn-K1', 'coil', 1, 3, 0))).toBe('U1.power is already there.')
+    expect(errorOf(place(on, 'conn-K1', 'coil', 1, 3, 0))).toBe('U1.power is already there: it takes columns 2 to 3 and row 0.')
     const junction = run(on, place(on, 'cable-CBL1', 'shield:a', 1, 0, 0))
     expect(errorOf(place(junction, 'conn-U1', 'power', 1, 0, 0))).toBe('CBL1.shield:a is already there.')
   })
@@ -152,7 +154,9 @@ describe('planPlace', () => {
       expect(errorOf(place(doc, 'conn-Q1', 'main', 1, column, row))).toBe(
         'Q1.main does not fit there: columns are 0 to 9 and rows 0 to 4.'
       )
-    expect(errorOf(place(doc, 'conn-U1', 'power', 1, 9, 0))).toContain('U1.power does not fit there')
+    expect(errorOf(place(doc, 'conn-U1', 'power', 1, 9, 0))).toBe(
+      'U1.power does not fit there: it takes 2 columns, so it can start in columns 0 to 8 and rows 0 to 4.'
+    )
     for (const sheet of [0, 4, 1.5])
       expect(errorOf(place(doc, 'conn-Q1', 'main', sheet, 5, 0))).toBe(`Sheet must be 1 to 3; 3 adds a sheet.`)
   })
@@ -164,7 +168,9 @@ describe('planPlace', () => {
       designator: 'X9',
       cavities: Array.from({ length: 61 }, (_, i) => ({ id: `x${i}`, position: String(i + 1), status: 'populated' as const }))
     })
-    expect(errorOf(place(doc, 'conn-X9', 'device', 1, 0, 0))).toBe('X9.device is too big for a sheet.')
+    expect(errorOf(place(doc, 'conn-X9', 'device', 1, 0, 0))).toBe(
+      'X9.device is too big for a sheet. Divide it into several units in its library record.'
+    )
   })
 })
 
@@ -211,7 +217,8 @@ describe('planSheet', () => {
 
   it('refuses a sheet or a target that is not there', () => {
     const doc = placed()
-    expect(errorOf(planSheet(doc, 3, { title: 'x' }))).toBe('There is no sheet 3.')
+    expect(errorOf(planSheet(doc, 3, { title: 'x' }))).toBe('There is no sheet 3 (sheets: 1 to 2).')
+    expect(errorOf(planSheet(circuitFixture().doc, 1, { title: 'x' }))).toBe('There is no sheet 1 (sheets: none).')
     expect(errorOf(planSheet(doc, 1, { moveTo: 3 }))).toBe('A sheet can only move to 1 to 2.')
     expect(errorOf(planSheet(doc, 1, { remove: true, title: 'x' }))).toBe('A removed sheet takes no title or new place.')
   })

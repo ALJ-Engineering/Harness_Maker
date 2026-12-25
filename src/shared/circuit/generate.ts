@@ -1,11 +1,11 @@
 import type { HarnessDocument, Id, UnitPlacement } from '../model/schema'
 import { CELL_COLUMNS, CELL_ROWS } from '../model/circuitLayout'
 import { natCompare } from '../model/anchors'
-import { endpointHandleId } from '../model/endpoints'
 import { newId } from '../model/ids'
 import type { CircuitRole } from '../parts/librarySchema'
 import { unitName, type CircuitEdit } from './edit'
 import type { CircuitUnits, ResolvedUnit, UnitPin } from './units'
+import { unplacedUnits } from './wires'
 
 /**
  * Generate: proposes cells for the wired units that have none. It only adds.
@@ -223,13 +223,7 @@ export function planGenerate(doc: HarnessDocument, units: CircuitUnits): Circuit
   }
 
   const { links, onTopRail } = connections(doc, units)
-  const wired = new Set(doc.wires.flatMap((w) => w.ends.map(endpointHandleId)))
-  const placed = new Set(stored.flatMap((p) => units.get(p.ownerId, p.unit) ?? []))
-  const candidates = units.list.filter(
-    (u) => !placed.has(u) && u.pins.some((p) => p.endpoint && wired.has(endpointHandleId(p.endpoint)))
-  )
-
-  const paths = buildPaths(candidates, links, onTopRail)
+  const paths = buildPaths(unplacedUnits(doc, units), links, onTopRail)
   const pathOf = new Map(paths.flatMap((path) => path.map((u): [ResolvedUnit, ResolvedUnit[]] => [u, path])))
   const grouped = paths
     .map((path) => ({ path, group: groupOf(path, pathOf, links) }))

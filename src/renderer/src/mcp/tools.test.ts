@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { circuitFixture, generatedFixture } from '@shared/circuit/fixture'
 import { emptyDocument } from '@shared/model/document'
 import type { HarnessDocument } from '@shared/model/schema'
 import { parseDocument } from '@shared/model/serialize'
@@ -9,6 +10,7 @@ import type { EntityRef } from '@shared/drc'
 import type { ToolOutcome } from '@shared/mcp'
 import { useHarnessStore } from '../store'
 import { full } from '../../../cli/testLibrary'
+import { showDocument } from '../../../cli/show'
 import type { LibraryContext } from '../../../cli/libraryContext'
 import { runTool, type ToolContext } from './tools'
 
@@ -131,6 +133,78 @@ describe('apply_ops', () => {
       /no parts library folder/
     )
     expect(s().doc).toBe(before)
+  })
+})
+
+describe('a PLC schematic', () => {
+  const { parts } = circuitFixture()
+  const withPlc = (over: Partial<ToolContext> = {}) => ctx({ library: async () => memLibrary(parts), ...over })
+  const open = (doc: HarnessDocument): void => s().setDocument(doc, '/tmp/t.harness.json')
+  const unlaid = (): HarnessDocument => {
+    const { doc } = circuitFixture()
+    delete doc.circuit
+    delete doc.drawing.type
+    return doc
+  }
+
+  it('type, rail and Generate in one batch are ONE undo step', async () => {
+    open(unlaid())
+    const before = s().doc
+    const ops = [
+      { op: 'drawing-type', type: 'circuit' },
+      { op: 'rail', name: '+24 V', splices: ['XP1', 'XP2'] },
+      { op: 'circuit-generate' }
+    ]
+    const r = ok(await call('apply_ops', { ops }, withPlc()))
+    expect(r.summary.slice(0, 2)).toEqual(['Drawing type is circuit.', 'Rail +24 V (top): XP1, XP2.'])
+    expect(r.summary[2]).toMatch(/^Placed \d+ units, \d new sheets\./)
+    expect(s().past).toEqual([before])
+    s().undo()
+    expect(s().doc).toBe(before)
+  })
+
+  it('a refused batch leaves the document as it was', async () => {
+    open(generatedFixture().doc)
+    const snap = s()
+    const ops = [{ op: 'circuit-unplace', unit: 'K1' }, { op: 'circuit-place', unit: 'K1.nope', sheet: 1, column: 0, row: 0 }]
+    expect(errors(await call('apply_ops', { ops }, withPlc()))).toEqual([
+      "op #2 (circuit-place): K1 has no unit 'nope' (units: K1.coil, K1.main, K1.aux)"
+    ])
+    expect(s().doc).toBe(snap.doc)
+    expect(s().past).toBe(snap.past)
+    expect(s().dirty).toBe(snap.dirty)
+  })
+
+  it('what an op removes also leaves the rails and the sheets', async () => {
+    open(generatedFixture().doc)
+    ok(await call('apply_ops', { ops: ['XP1', 'XPE', 'K1', 'CBL1'].map((ref) => ({ op: 'remove', ref })) }, withPlc()))
+    const { rails, placements } = s().doc.circuit!
+    expect(rails.map((r) => r.spliceIds.join())).toEqual(['splice-XL1', 'splice-XL2', 'splice-XL3', 'splice-XP2', 'splice-XM1'])
+    expect(placements.filter((p) => ['conn-K1', 'cable-CBL1'].includes(p.ownerId))).toEqual([])
+    expect(s().past).toHaveLength(1)
+  })
+
+  it('get_document lists its rails, sheets and units', async () => {
+    const { doc, catalog } = generatedFixture()
+    doc.circuit!.placements = doc.circuit!.placements.filter((p) => p.unit !== 'coil')
+    open(doc)
+    const r = ok(await call('get_document', {}, withPlc()))
+    expect(r.circuit).toEqual(showDocument(doc, catalog).circuit)
+    expect(r.circuit.unplaced).toEqual(['K1.coil'])
+    expect(r).not.toHaveProperty('notes')
+    const none = ok(await call('get_document', {}, withPlc({ library: async () => null })))
+    expect(none.circuit.sheets).toEqual(r.circuit.sheets)
+    expect(none.notes).toEqual(['no parts library folder is set; every device counts as one box'])
+  })
+
+  it('get_document of a formboard is as it was, and does not list the library', async () => {
+    const { doc } = generatedFixture()
+    delete doc.drawing.type
+    open(doc)
+    const library = vi.fn(async () => null)
+    const r = ok(await call('get_document', {}, withPlc({ library })))
+    expect(Object.keys(r)).toEqual(['filePath', 'dirty', 'sheet', 'titleBlock', 'bodies', 'wireCount', 'cables'])
+    expect(library).not.toHaveBeenCalled()
   })
 })
 

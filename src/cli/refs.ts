@@ -1,5 +1,6 @@
-import type { Endpoint, HarnessDocument } from '@shared/model/schema'
+import type { Endpoint, HarnessDocument, Id } from '@shared/model/schema'
 import { sortedCavities } from '@shared/model/anchors'
+import { allDesignators } from '@shared/model/designators'
 
 /**
  * The end-reference grammar every op uses to name a wire end — by DESIGNATOR,
@@ -91,4 +92,48 @@ export function endpointOf(doc: HarnessDocument, s: string): Endpoint | { error:
   const ref = parseEndRef(s)
   if ('error' in ref) return ref
   return resolveEndRef(doc, ref)
+}
+
+/** The splice a `rail` op lists. */
+export function spliceNamed(doc: HarnessDocument, s: string): { spliceId: Id } | { error: string } {
+  if (allDesignators(doc).filter((d) => d === s).length > 1) return { error: `designator '${s}' names more than one body` }
+  const splice = doc.splices.find((x) => x.designator === s)
+  if (splice) return { spliceId: splice.id }
+  if (doc.connectors.some((c) => c.designator === s)) return { error: `${s} is a connector; a rail is made of splices` }
+  if (doc.freeTerminals.some((t) => t.designator === s))
+    return { error: `${s} is a free terminal; a rail is made of splices` }
+  return { error: `no splice '${s}' (splices: ${list(doc.splices.map((x) => x.designator))})` }
+}
+
+/**
+ * What a PLC-schematic op names, as `unitName` prints it:
+ *   `K14.coil`       unit "coil" of the device K14
+ *   `K14`            the whole device; `SP1`, `T1` that splice / free terminal
+ *   `CBL1.shield:a`  shield end a of the cable CBL1
+ * A designator may hold a dot, so the whole text is tried first, then the split
+ * at the last dot. Whether the owner has such a unit is the caller's to check:
+ * that takes the library.
+ */
+export function parseUnitRef(doc: HarnessDocument, s: string): { ownerId: Id; unit?: string } | { error: string } {
+  const all = [
+    ...[...doc.connectors, ...doc.freeTerminals, ...doc.splices].map((b) => ({ id: b.id, name: b.designator, cable: false })),
+    ...doc.cables.map((c) => ({ id: c.id, name: c.name, cable: true }))
+  ]
+  let name = s
+  let unit: string | undefined
+  let owners = all.filter((o) => o.name === s)
+  const dot = s.lastIndexOf('.')
+  if (!owners.length && dot >= 0) {
+    name = s.slice(0, dot)
+    unit = s.slice(dot + 1)
+    owners = all.filter((o) => o.name === name)
+    // A shield tells a cable from a device of the same name: nothing else has one, and a cable has nothing else.
+    const fitting = owners.filter((o) => o.cable === unit!.startsWith('shield:'))
+    if (fitting.length) owners = fitting
+  }
+  if (unit === '' || (!owners.length && (!name || name.includes(':'))))
+    return { error: `'${s}' is not a unit; write <designator>.<unit>, <designator> or <cable>.shield:<a|b>` }
+  if (owners.length > 1) return { error: `'${name}' names ${owners.length} bodies/cables; cannot tell which one is meant` }
+  if (owners.length) return unit === undefined ? { ownerId: owners[0].id } : { ownerId: owners[0].id, unit }
+  return { error: `no body or cable '${name}' (have: ${list(all.map((o) => o.name))})` }
 }

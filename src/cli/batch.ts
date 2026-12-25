@@ -3,13 +3,27 @@ import { allDesignators } from '@shared/model/designators'
 import { natCompare } from '@shared/model/anchors'
 import { sameEndpoint } from '@shared/model/endpoints'
 import { isSpanContiguous, twistSpanSegments } from '@shared/model/treatments'
+import { isCircuit } from '@shared/model/circuitLayout'
+import {
+  ownerName,
+  planDrawingType,
+  planPlace,
+  planRail,
+  planSheet,
+  planUnplace,
+  unitName,
+  type CircuitEdit
+} from '@shared/circuit/edit'
+import { planGenerate } from '@shared/circuit/generate'
+import { resolveUnits, type CircuitUnits } from '@shared/circuit/units'
+import { effectivePlacements } from '@shared/circuit/wires'
 import { refOf, type LibraryPart, type PartKind } from '@shared/parts/librarySchema'
 import { useHarnessStore } from '../renderer/src/store'
 import type { LibraryContext } from './libraryContext'
 import { incompleteReasons } from './rails'
-import { endpointOf, parseEndRef, resolveEndRef } from './refs'
+import { endpointOf, parseEndRef, parseUnitRef, resolveEndRef, spliceNamed } from './refs'
 import { arrangeSchematic } from './arrange'
-import type { Op, WireRef } from './ops'
+import type { Op, OpName, WireRef } from './ops'
 
 /**
  * Run an ops batch through the store singleton on whatever document it holds,
@@ -45,10 +59,18 @@ export function runOps(
   }
   const moves = arrangeSchematic(S().doc, run.placed)
   if (moves.length) S().commitNodePositions(moves, 'schematic')
+  // A layout nobody sees: neither `show` nor the export has it while the type is formboard.
+  if (!isCircuit(S().doc) && ops.some((o) => LAYOUT_OPS.includes(o.op)) && !ops.some((o) => o.op === 'drawing-type'))
+    run.summary.push(
+      "note: the drawing type is formboard, so the schematic is not shown or printed; the operation drawing-type with type 'circuit' changes that"
+    )
   return { ok: true, summary: run.summary, placed: run.placed }
 }
 
 const S = () => useHarnessStore.getState()
+
+/** The ops that change `doc.circuit`. */
+const LAYOUT_OPS: readonly OpName[] = ['rail', 'circuit-generate', 'circuit-place', 'circuit-unplace', 'circuit-sheet']
 
 const PLACE_KIND: Record<Extract<Op, { op: 'place' }>['kind'], PartKind> = {
   connector: 'connector',
@@ -121,6 +143,18 @@ class Batch {
         return this.twist(op)
       case 'untwist':
         return this.untwist(op)
+      case 'drawing-type':
+        return this.circuit((d) => planDrawingType(d, op.type))
+      case 'rail':
+        return this.rail(op)
+      case 'circuit-generate':
+        return this.circuit((d) => planGenerate(d, resolveUnits(d, this.lib.catalog)))
+      case 'circuit-place':
+        return this.circuitPlace(op)
+      case 'circuit-unplace':
+        return this.circuitUnplace(op)
+      case 'circuit-sheet':
+        return this.circuitSheet(op)
       default:
         return [`unknown op '${(op as { op: string }).op}'`]
     }
@@ -614,5 +648,102 @@ class Batch {
     S().removeTwist(hits[0].id)
     this.summary.push(`removed the twist of ${hits[0].wireIds.length} wires holding ${names}`)
     return []
+  }
+
+  // ── PLC schematic ──────────────────────────────────────────────────────
+
+  /** Run a plan of `@shared/circuit`: it checks everything about the layout, and says what it did. */
+  private circuit(plan: (doc: HarnessDocument) => CircuitEdit): string[] {
+    const r = S().editCircuit(plan)
+    if ('error' in r) return [r.error]
+    this.summary.push(r.summary)
+    return []
+  }
+
+  private rail(op: Extract<Op, { op: 'rail' }>): string[] {
+    const found = op.splices.map((s) => spliceNamed(S().doc, s))
+    const errors = found.flatMap((r) => ('error' in r ? [r.error] : []))
+    if (errors.length) return errors
+    const spliceIds = found.flatMap((r) => ('spliceId' in r ? [r.spliceId] : []))
+    return this.circuit((d) => planRail(d, { name: op.name, side: op.side, spliceIds }))
+  }
+
+  private circuitPlace(op: Extract<Op, { op: 'circuit-place' }>): string[] {
+    const doc = S().doc
+    const units = resolveUnits(doc, this.lib.catalog)
+    const ref = this.unitRef(doc, units, op.unit)
+    if ('error' in ref) return [ref.error]
+    const { ownerId, unit, has } = ref
+    if (unit === undefined && has.length > 1)
+      return [`${op.unit} has ${has.length} units; name one: ${this.unitNames(doc, ownerId, has)}`]
+    const key = unit ?? has[0]
+    if (!has.includes(key)) return [this.noUnit(doc, units, ownerId, has, unit)]
+    const { sheet, column, row } = op
+    return this.circuit((d) => planPlace(d, units, { ownerId, unit: key, sheet, column, row }))
+  }
+
+  /**
+   * `circuit-unplace` also takes a unit that only a stored placement names: that is how a layout is
+   * cleared of a part whose record is gone or was changed.
+   */
+  private circuitUnplace(op: Extract<Op, { op: 'circuit-unplace' }>): string[] {
+    if (op.unit === undefined)
+      return op.all ? this.circuit((d) => planUnplace(d, 'all')) : ['give either unit or all: true']
+    if (op.all) return ['give either unit or all: true, not both']
+    const doc = S().doc
+    const units = resolveUnits(doc, this.lib.catalog)
+    const ref = this.unitRef(doc, units, op.unit)
+    if ('error' in ref) return [ref.error]
+    const { ownerId, unit } = ref
+    const stored = (doc.circuit?.placements ?? []).filter((p) => p.ownerId === ownerId).map((p) => p.unit)
+    const has = [...new Set([...ref.has, ...stored])]
+    if (unit === undefined ? !has.length : !has.includes(unit)) return [this.noUnit(doc, units, ownerId, has, unit)]
+    // The box drawn for a device without a record is not stored: it stands for all that is.
+    const standIn =
+      unit !== undefined &&
+      !stored.includes(unit) &&
+      effectivePlacements(doc, units).some((p) => p.ownerId === ownerId && p.unit === unit)
+    return this.circuit((d) => planUnplace(d, standIn ? { ownerId } : { ownerId, unit }))
+  }
+
+  private circuitSheet(op: Extract<Op, { op: 'circuit-sheet' }>): string[] {
+    const { sheet, title, moveTo, remove } = op
+    if (title === undefined && moveTo === undefined && !remove) return ['nothing to do (give title, moveTo or remove)']
+    return this.circuit((d) => planSheet(d, sheet, { title, moveTo, remove }))
+  }
+
+  /** What `s` names, and the keys of the units its owner has. */
+  private unitRef(
+    doc: HarnessDocument,
+    units: CircuitUnits,
+    s: string
+  ): { ownerId: Id; unit?: string; has: string[] } | { error: string } {
+    const ref = parseUnitRef(doc, s)
+    if ('error' in ref) return ref
+    const has = units.list.filter((u) => u.ownerId === ref.ownerId).map((u) => u.key)
+    // The whole text was tried first, but `A1.1` can be a device and also unit 1 of A1.
+    const other = units.list.find((u) => u.ownerId !== ref.ownerId && unitName(u.designator, u.key) === s)
+    if (ref.unit === undefined && other) {
+      // A splice has no longer name to be told apart by.
+      const own = has.includes('self') ? '' : `name the device's own units (${this.unitNames(doc, ref.ownerId, has)}), or `
+      return { error: `'${s}' is a body and also a unit of ${other.designator}; ${own}change its designator` }
+    }
+    return { ...ref, has }
+  }
+
+  private unitNames(doc: HarnessDocument, ownerId: Id, keys: string[]): string {
+    return keys.map((key) => unitName(ownerName(doc, ownerId)!, key)).join(', ')
+  }
+
+  /** Why an op cannot have this unit, or any unit of this owner. */
+  private noUnit(doc: HarnessDocument, units: CircuitUnits, ownerId: Id, has: string[], unit?: string): string {
+    const owner = ownerName(doc, ownerId)!
+    const rail = doc.circuit?.rails.find((r) => r.spliceIds.includes(ownerId))
+    if (rail) return `${owner} is in rail ${rail.name}, so it has no cell of its own.`
+    // Anything but a cable has at least one unit.
+    if (!has.length) return `${owner} has no unit: no wire ends on its shield`
+    const record = units.missingRecords.find((m) => m.ownerId === ownerId)
+    const why = record ? `; ${incompleteReasons(record.partNumber, this.lib).join('; ')}` : ''
+    return `${owner} has no unit '${unit}' (units: ${this.unitNames(doc, ownerId, has)})${why}`
   }
 }
