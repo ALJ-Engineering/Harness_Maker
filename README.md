@@ -2,7 +2,7 @@
 
 A desktop editor for wire harnesses. You draw the harness once and get two things out of it: a
 **1:1 formboard drawing** you can lay on the build board as a full-size template, and a **correct
-BOM and cut list**.
+BOM and cut list**. The wiring of a control cabinet can be drawn as a **PLC schematic** instead.
 
 It is built for real looms — battery and charger interconnects, CAN looms, EV-conversion wiring —
 with connectors (and their covers, caps and boots), splices, ring terminals on battery studs,
@@ -14,6 +14,9 @@ shielded multi-core cables, bundles, sleeving and branch breakouts.
   (ring lugs, ferrules, bare ends) and splices, with wires drawn cavity to cavity. The *Formboard*
   view is the physical layout: each body is a dot, wires run along limbs between branch points,
   and every limb shows its length. Show either view, or both side by side.
+- **PLC schematics.** Circuit diagrams on numbered A3 sheets, made from the same wires: standard
+  symbols, supply rails, and references from sheet to sheet. *Generate* lays the sheets out. See
+  [PLC schematic](#plc-schematic) for how to start.
 - **Lengths from the drawing.** A wire's cut length is the sum of the limbs it runs along. A limb
   can also carry a typed manufacturing length, which wins for the cut list; if it disagrees with
   the drawn length the label turns red and offers to rescale.
@@ -32,7 +35,8 @@ shielded multi-core cables, bundles, sleeving and branch breakouts.
   (IPC/WHMA-A-620 values to start with, editable) and title block, followed
   by A4 BOM, wiring-table and cut-list pages. Never scaled to fit. A 297 mm roll drawing can
   instead be tiled onto A4 sheets (still 1:1, with cut marks) to tape together after printing on
-  an office printer. BOM and cut list are also available as CSV.
+  an office printer. For a PLC schematic the set is its A3 sheets, then the same A4 pages. BOM and
+  cut list are also available as CSV.
 - **Parts library.** Parts live in a folder you choose: one JSON record per manufacturer part
   number, plus its picture, datasheet and your company logo for the title block.
 - **Headless CLI** for creating and editing harness files from scripts.
@@ -99,11 +103,47 @@ settings are kept in `%APPDATA%\harness-editor\settings.json`.
 
 Undo and redo (⌘Z / ⌘⇧Z, Ctrl on Windows and Linux) cover every edit.
 
+### PLC schematic
+
+For the wiring of a control cabinet: circuit diagrams instead of a formboard. Devices are connectors,
+potentials such as +24 V are splices, and connections are wires.
+
+1. **Choose the type.** *File ▸ New* and **PLC schematic**. For a harness you already have, click an
+   empty spot of the canvas and set **Drawing type** in the document properties. You can switch back
+   at any time; the layouts of both are kept.
+2. **Wire** in the Schematic view, as for any harness. Add a splice for each supply and wire the
+   devices to it.
+3. **Name the rails.** In the document properties, *Rails ▸ + Add*: a name, top or bottom, and the
+   splices it is made of. A rail is drawn as a line across the sheets. A sheet has room for four at
+   the top and two at the bottom. Do this before you generate, because the rails decide how the
+   devices are arranged.
+4. **Generate.** It gives every wired device a place, on sheets for supply, safety, inputs, outputs
+   and the rest. Press it again after adding devices: it adds the new ones and leaves the others where
+   they are. *Clear layout…* takes everything off, to start over.
+5. **Check and export** as usual. A wire that cannot be drawn is an error in the checks, and the PDF
+   lists it on a page of its own.
+
+What to know:
+
+- **View only.** The sheets are shown as they print and cannot be edited on screen. To move a single
+  unit, use the operation `circuit-place` of the [command-line tool](#command-line-tool), or ask an
+  agent.
+- **Symbols come from the parts library.** A device whose record has no `circuit` block is a plain
+  box. A box with more than 60 terminals does not fit on a sheet and is not placed: give that
+  record units.
+- **Only typed lengths count.** Nobody arranges the formboard of such a project, so a length that is
+  not typed, on the wire or on its limb, is a dash in the tables and an empty cell in the CSV.
+- **Wire numbers follow the order of the wires.** After removing a wire, print the whole set again.
+- **Update every computer first.** An older version of the app or the command-line tool removes the
+  `circuit` block from a parts-library record when it saves that record. It opens a PLC schematic as
+  a formboard.
+
 ### Printing at 1:1
 
-The drawing page must be printed at **100 % / actual size**, never "fit to page". Every drawing
-carries a 100 mm scale bar; measure it on the print before using it as a template. PDF viewers on
-Windows (Acrobat Reader, Edge) often default to *Fit*; set the page sizing to *Actual size*.
+A formboard page must be printed at **100 % / actual size**, never "fit to page". The sheets of a
+PLC schematic are not to scale. Every formboard carries a 100 mm scale bar; measure it on the print
+before using it as a template. PDF viewers on Windows (Acrobat Reader, Edge) often default to *Fit*;
+set the page sizing to *Actual size*.
 
 ## Command-line tool
 
@@ -177,10 +217,34 @@ In it, devices are connectors and potentials are splices.
 A unit is written `K1.coil`, or `K1` for the whole device. A splice or free terminal is its
 designator, and a cable shield is `CBL1.shield:a`. `harness show` lists the units by these names.
 A device's units come from the `circuit` block of its library record; without one it is a box,
-`K1.device`. A unit's symbol is `box`, `coil`, `no`, `nc`, `changeover`, `contact3`, `pushbutton`,
-`pushbutton-nc`, `estop`, `breaker1`, `breaker3`, `lamp`, `fuse`, `resistor`, `diode`, `battery`,
-`motor1`, `motor3`, `sensor3`, `plc-input` or `pe`. Terminals that no unit names are drawn in a box,
-`K1.rest`; `library put` lists them.
+`K1.device`. The block stands in `connector` and maps the pins of each symbol to cavities:
+
+```json
+"circuit": {
+  "units": [
+    { "key": "coil", "symbol": "coil", "pins": { "1": "A1", "2": "A2" } },
+    { "key": "aux", "symbol": "no", "pins": { "1": "13", "2": "14" } },
+    { "key": "ctrl", "symbol": "box", "top": ["24V", "DI1"], "bottom": ["COM"] }
+  ]
+}
+```
+
+| Symbol | Pins |
+|--------|------|
+| `coil`, `no`, `nc`, `pushbutton`, `pushbutton-nc`, `estop`, `breaker1`, `lamp`, `fuse`, `resistor` | `1`, `2` |
+| `contact3`, `breaker3` | `in1`, `in2`, `in3`, `out1`, `out2`, `out3` |
+| `changeover` | `com`, `no`, `nc` |
+| `diode` / `battery` | `a`, `k` / `plus`, `minus` |
+| `sensor3` | `plus`, `minus`, `out` |
+| `motor1` / `motor3` | `l`, `n`, `pe` / `u`, `v`, `w`, `pe` |
+| `plc-input` / `pe` | `in` / `1` |
+| `box` | none; lists cavities under `top`, `bottom`, `left` and `right` |
+
+Terminals that no unit names are drawn in a box, `K1.rest`; `library put` lists them. The channels of
+a PLC also get `"role": "input"` or `"output"`, which puts them on sheets named after that PLC. Leave
+the role out on sensors, buttons and valves: they join the sheet of the channel they are wired to.
+`library put` replaces the whole record, so start from the record that `library show` prints (only the
+JSON object, without the lines after it).
 
 On the sheets a wire has the number it has in the cut list and the wiring table, `W12 BU 18 AWG`. A
 cable core has no number there: it has the name of its cable and its core, `CBL1 BK`.
