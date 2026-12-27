@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { newLibraryPart } from '@shared/parts/librarySchema'
@@ -22,6 +22,11 @@ describe('tool table', () => {
   it('apply_ops schemas match the CLI grammar, op by op', () => {
     expect(Object.keys(OP_SCHEMAS).sort()).toEqual(Object.keys(SPECS).sort())
     for (const [op, spec] of Object.entries(SPECS)) expectSameShape(OP_SCHEMAS[op as keyof typeof SPECS], spec)
+  })
+
+  it('apply_ops describes every op', () => {
+    const { description } = TOOLS.find((t) => t.name === 'apply_ops')!
+    for (const op of Object.keys(SPECS)) expect(description).toContain(`\n- ${op}`)
   })
 
   it('edit_layout schemas match the layout grammar', () => {
@@ -75,6 +80,19 @@ describe('library tools (main)', () => {
     expect(await runLibraryTool('library_show', { partNumber: 'PIN-3' }, dir)).toMatchObject({ ok: false })
   })
 
+  it('library_put says which terminals the circuit block leaves out', async () => {
+    const device = full(newLibraryPart('connector', 'HSG-9'))
+    device.connector = {
+      cavities: ['1', 'E1', '2', 'E2'].map((position) => ({ position })),
+      circuit: { units: [{ key: 'c', symbol: 'nc', pins: { '1': '1', '2': '2' } }] }
+    }
+    expect(await runLibraryTool('library_put', { record: device, datasheet: join(tmp, 'stub-datasheet.pdf') }, dir)).toEqual({
+      ok: true,
+      result: { partNumber: 'HSG-9', created: true, notInUnit: ['E1', 'E2'] }
+    })
+    expect(TOOLS.find((t) => t.name === 'library_put')!.description).toContain('notInUnit')
+  })
+
   it('library_put takes a picture: a PNG lands in images/, a non-image is refused', async () => {
     const pin = full(newLibraryPart('pin', 'PIN-2'))
     const pdf = join(tmp, 'stub-datasheet.pdf')
@@ -107,6 +125,21 @@ describe('library tools (main)', () => {
       ok: false,
       errors: [`parts library folder ${join(tmp, 'gone')} does not exist`]
     })
+  })
+
+  it('refuses a library that cannot be listed, with the reason alone', async () => {
+    const odd = join(tmp, 'odd')
+    mkdirSync(odd)
+    writeFileSync(join(odd, 'parts'), 'a file')
+    for (const [tool, args] of [
+      ['library_search', { text: 'x' }],
+      ['library_show', { partNumber: 'PIN-1' }],
+      ['library_put', { record: full(newLibraryPart('pin', 'PIN-1')) }]
+    ] as const)
+      expect(await runLibraryTool(tool, args, odd)).toEqual({
+        ok: false,
+        errors: [expect.stringMatching(new RegExp(`^cannot open parts library ${odd}: ENOTDIR`))]
+      })
   })
 
   it('checks arguments like the document tools', async () => {

@@ -28,12 +28,15 @@ export function TextEdit({
   onCommit,
   placeholder,
   multiline,
-  normalize
+  normalize,
+  label
 }: {
   value: string
   onCommit: (v: string) => void
   placeholder?: string
   multiline?: boolean
+  /** Names the field for a screen reader where no `Field` does, as in a table. */
+  label?: string
   /** Optional: maps the draft to the value to commit, or null to refuse (the field reverts). */
   normalize?: (draft: string) => string | null
 }): React.JSX.Element {
@@ -51,6 +54,7 @@ export function TextEdit({
       <textarea
         className="pf__input"
         rows={2}
+        aria-label={label}
         value={draft}
         placeholder={placeholder}
         onChange={(e) => setDraft(e.target.value)}
@@ -62,6 +66,7 @@ export function TextEdit({
     <input
       className="pf__input"
       type="text"
+      aria-label={label}
       value={draft}
       placeholder={placeholder}
       onChange={(e) => setDraft(e.target.value)}
@@ -139,15 +144,19 @@ export function NumberEdit({
 export function SelectEdit<T extends string>({
   value,
   options,
-  onCommit
+  onCommit,
+  label
 }: {
   value: T
   options: { value: T; label: string }[]
   onCommit: (v: T) => void
+  /** As in `TextEdit`. */
+  label?: string
 }): React.JSX.Element {
   return (
     <select
       className="pf__input"
+      aria-label={label}
       value={value}
       onChange={(e) => onCommit(e.target.value as T)}
     >

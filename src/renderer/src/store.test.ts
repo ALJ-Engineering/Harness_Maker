@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { useHarnessStore } from './store'
+import { shownView, useHarnessStore } from './store'
 import { emptyDocument, demoDocument } from '@shared/model/document'
 import { routeConnected, wireLength } from '@shared/model/geometry'
 import type { HarnessDocument } from '@shared/model/schema'
@@ -9,6 +9,10 @@ import { LibraryCatalog } from '@shared/parts/catalog'
 import { runDrc } from '@shared/drc'
 import { computeFormboard } from '@shared/model/formboard'
 import { framedSheetOrigin } from '@shared/print/board'
+import { circuitFixture } from '@shared/circuit/fixture'
+import { planDrawingType, planSheet } from '@shared/circuit/edit'
+import { planGenerate } from '@shared/circuit/generate'
+import { resolveUnits } from '@shared/circuit/units'
 
 const s = () => useHarnessStore.getState()
 
@@ -2773,5 +2777,220 @@ describe('placing several library parts at once', () => {
     expect(new Set(doc.placements.map((p) => `${p.pos.x},${p.pos.y}`)).size).toBe(7)
     useHarnessStore.getState().undo()
     expect(useHarnessStore.getState().doc.freeTerminals).toHaveLength(0)
+  })
+})
+
+describe('circuit layout follows deletions', () => {
+  beforeEach(() => {
+    resetEmpty()
+    s().applyEdit((d) => {
+      d.connectors.push({ id: 'c1', designator: 'EX-K1', cavities: [] })
+      d.splices.push({ id: 's1', designator: 'SP1', kind: 'clip' })
+      d.circuit = {
+        rails: [{ id: 'r1', name: '+24 V', side: 'top', spliceIds: ['s1'] }],
+        sheets: [{ id: 'sh1' }],
+        placements: [
+          { ownerId: 'c1', unit: 'coil', sheetId: 'sh1', column: 0, row: 0 },
+          { ownerId: 'c1', unit: 'c1', sheetId: 'sh1', column: 1, row: 0 }
+        ]
+      }
+    })
+  })
+
+  it("removing a connector removes its placements in the same undo step", () => {
+    const before = s().doc.circuit
+    const steps = s().past.length
+    s().removeElements({ bodyIds: ['c1'], wireIds: [] })
+    expect(s().doc.circuit!.placements).toEqual([])
+    expect(s().past.length).toBe(steps + 1)
+    s().undo()
+    expect(s().doc.circuit).toEqual(before)
+  })
+
+  it("removing a rail's last splice removes the rail", () => {
+    s().removeElements({ bodyIds: ['s1'], wireIds: [] })
+    expect(s().doc.circuit!.rails).toEqual([])
+    expect(s().doc.circuit!.sheets).toEqual([{ id: 'sh1' }])
+  })
+
+  it('an edit that does not touch the layout keeps the same object', () => {
+    const before = s().doc.circuit
+    s().applyEdit((d) => {
+      d.connectors[0].designator = 'EX-K2'
+    })
+    expect(s().doc.circuit).toBe(before)
+  })
+})
+
+describe('editCircuit', () => {
+  const generate = () => {
+    const { catalog } = circuitFixture()
+    return s().editCircuit((d) => planGenerate(d, resolveUnits(d, catalog)))
+  }
+
+  beforeEach(() => s().setDocument(circuitFixture().doc, '/tmp/test.harness.json', undefined, { pinSheetOrigin: false }))
+
+  it('runs one Generate as one undo step', () => {
+    const before = s().doc
+    expect(generate()).toEqual({ summary: 'Placed 16 units, 4 new sheets. Boxes: H1 (EX-LAMP).' })
+    expect(s().doc.circuit!.placements).toHaveLength(16)
+    expect(s().past).toHaveLength(1)
+    s().undo()
+    expect(s().doc).toBe(before)
+  })
+
+  it('adds no undo step when there is nothing to change', () => {
+    generate()
+    const done = s().doc
+    expect(generate()).toEqual({ summary: 'Nothing to place.' })
+    expect(s().doc).toBe(done)
+    expect(s().past).toHaveLength(1)
+  })
+
+  it('returns a refusal and changes nothing', () => {
+    const before = s().doc
+    expect(s().editCircuit((d) => planSheet(d, 1, { title: 'x' }))).toEqual({ error: 'There is no sheet 1 (sheets: none).' })
+    expect(s().doc).toBe(before)
+    expect(s().past).toEqual([])
+  })
+})
+
+describe('the view of a PLC schematic', () => {
+  const panes = (left: 'schematic' | 'formboard' | 'circuit') => ({ split: false, left, right: 'formboard' as const })
+  const formboard = (): HarnessDocument => {
+    const { doc } = circuitFixture()
+    delete doc.drawing.type
+    return doc
+  }
+  const open = (doc: HarnessDocument): void => s().setDocument(doc, '/tmp/t.harness.json', undefined, { pinSheetOrigin: false })
+  const switchTo = (type: 'formboard' | 'circuit') => s().editCircuit((d) => planDrawingType(d, type))
+  /** What the left pane shows. */
+  const left = (): string => shownView(s().panes.left, s().doc)
+
+  beforeEach(() => {
+    s().newDocument()
+    s().setSplit(false)
+    s().setPaneView('left', 'schematic')
+    s().setPaneView('right', 'formboard')
+  })
+
+  it('is shown only while the document is one', () => {
+    const { doc } = circuitFixture()
+    expect((['schematic', 'formboard', 'circuit'] as const).map((v) => shownView(v, doc))).toEqual(['schematic', 'formboard', 'circuit'])
+    expect((['schematic', 'formboard', 'circuit'] as const).map((v) => shownView(v, formboard()))).toEqual([
+      'schematic',
+      'formboard',
+      'formboard'
+    ])
+  })
+
+  it('comes up in the left pane when such a file is opened, and not for a formboard', () => {
+    open(formboard())
+    expect(s().panes).toEqual(panes('schematic'))
+    open(circuitFixture().doc)
+    expect(s().panes).toEqual(panes('circuit'))
+  })
+
+  it('comes up for a new one, which is a saved, empty document of that type', () => {
+    s().newDocument('circuit')
+    expect(s().doc.drawing.type).toBe('circuit')
+    expect(s().panes.left).toBe('circuit')
+    expect([s().dirty, s().past, s().filePath]).toEqual([false, [], null])
+  })
+
+  it('stays away from a new formboard, whose file says nothing of a type', () => {
+    s().newDocument('formboard')
+    expect(s().doc.drawing).not.toHaveProperty('type')
+    s().newDocument()
+    expect(s().doc.drawing).not.toHaveProperty('type')
+    expect(s().panes).toEqual(panes('schematic'))
+  })
+
+  it('comes up when the type is switched, but not at every later edit', () => {
+    open(formboard())
+    switchTo('circuit')
+    expect(left()).toBe('circuit')
+    s().setPaneView('left', 'schematic')
+    s().applyEdit((d) => void (d.connectors[0].designator = 'A9'))
+    expect(left()).toBe('schematic')
+  })
+
+  it('undo of the type switch with the PLC view open shows the formboard', () => {
+    open(formboard())
+    switchTo('circuit')
+    s().undo()
+    expect(left()).toBe('formboard')
+    s().redo()
+    expect(left()).toBe('circuit')
+  })
+
+  it('gives its place back to the view before it when a formboard is opened or created', () => {
+    const plc = (): void => open(circuitFixture().doc)
+    const next: Record<string, () => void> = { open: () => open(formboard()), new: () => s().newDocument('formboard') }
+    for (const [how, formboardNext] of Object.entries(next))
+      for (const view of ['schematic', 'formboard'] as const) {
+        s().newDocument()
+        s().setPaneView('left', view)
+        // From one PLC schematic to another it is still the view of the last formboard.
+        for (const before of [plc, () => (plc(), s().newDocument('circuit')), () => switchTo('circuit')]) {
+          before()
+          expect(left()).toBe('circuit')
+          formboardNext()
+          expect([how, s().panes]).toEqual([how, panes(view)])
+        }
+      }
+  })
+
+  it('leaves a view that was chosen by hand meanwhile', () => {
+    s().setPaneView('left', 'schematic')
+    open(circuitFixture().doc)
+    s().setPaneView('left', 'formboard')
+    open(formboard())
+    expect(s().panes).toEqual(panes('formboard'))
+  })
+
+  it('gives its place back in the right pane too, where only the user puts it', () => {
+    open(circuitFixture().doc)
+    s().setPaneView('right', 'schematic')
+    s().setPaneView('right', 'circuit')
+    open(formboard())
+    expect(s().panes).toEqual({ ...panes('schematic'), right: 'schematic' })
+    s().setPaneView('right', 'formboard')
+  })
+
+  it('takes no place in a batch that ends with the type it began with', () => {
+    open(formboard())
+    s().batchEdit(() => (switchTo('circuit'), switchTo('formboard'), true))
+    expect(s().panes).toEqual(panes('schematic'))
+
+    switchTo('circuit')
+    s().setPaneView('left', 'schematic')
+    s().batchEdit(() => (switchTo('formboard'), switchTo('circuit'), true))
+    expect(s().panes).toEqual(panes('schematic'))
+
+    switchTo('formboard')
+    s().batchEdit(() => (switchTo('circuit'), true))
+    expect(left()).toBe('circuit')
+  })
+
+  it('comes back when the switch away from it is undone', () => {
+    open(circuitFixture().doc)
+    switchTo('formboard')
+    expect(left()).toBe('formboard')
+    s().undo()
+    expect(left()).toBe('circuit')
+  })
+
+  it('stays away when the batch that switched the type is refused', () => {
+    open(formboard())
+    s().batchEdit(() => (switchTo('circuit'), false))
+    expect(s().panes).toEqual(panes('schematic'))
+    expect(() =>
+      s().batchEdit(() => {
+        switchTo('circuit')
+        throw new Error('stop')
+      })
+    ).toThrow('stop')
+    expect(s().panes).toEqual(panes('schematic'))
   })
 })

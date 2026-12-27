@@ -1,8 +1,10 @@
-import type { HarnessDocument, PartRef, LabelKind, Id, Sleeving } from '../model/schema'
+import type { Cable, HarnessDocument, PartRef, LabelKind, Id, Sleeving, Wire } from '../model/schema'
+import { colorName } from '../model/colors'
 import { describeEndpoint, describeSleeving } from '../model/describe'
 import { twistDescription, twistWireNames } from '../model/formboard'
 import { wireLength, spanLengthMm, spanPieceLengthsMm, bundleLengthMm, type LengthSource } from '../model/geometry'
 import { sortedCavities } from '../model/anchors'
+import { withOwnWireIds } from '../model/sameIds'
 
 /** A part category in the BOM, used to group otherwise-equal part numbers. */
 export type BomCategory =
@@ -101,7 +103,8 @@ export interface CutRow {
  * with no part is listed all the same, by `describeSleeving` ("PVC tube 5mm
  * BK") with an empty `partNumber`.
  */
-export function computeBom(doc: HarnessDocument): BomLine[] {
+export function computeBom(given: HarnessDocument): BomLine[] {
+  const doc = withOwnWireIds(given)
   const byKey = new Map<string, BomLine>()
   const unknownSeen = new Map<string, boolean>()
 
@@ -216,6 +219,18 @@ export function wireRefIndex(doc: HarnessDocument): Map<Id, string> {
   return index
 }
 
+/** A cable core in the wiring table: `CBL1.Black`, and the drain wire `CBL1.drain`. */
+export function coreRef(cable: Cable, wire: Wire): string {
+  const drain = cable.shield?.drainWireId === wire.id && !cable.coreWireIds.includes(wire.id)
+  return `${cable.name}.${drain ? 'drain' : (wire.coreName ?? colorName(wire.color.base))}`
+}
+
+/** What the tables call a wire: its number, or a cable core by `coreRef`. Null for a core of no cable. */
+export function conductorRef(doc: HarnessDocument, wire: Wire, numbers = wireRefIndex(doc)): string | null {
+  const cable = doc.cables.find((c) => c.id === wire.cableId)
+  return numbers.get(wire.id) ?? (cable ? coreRef(cable, wire) : null)
+}
+
 /**
  * Cut list: one row per non-core wire, plus one row per cable (its jacket cut as
  * a single piece). Cable cores are NOT separate rows — you cut the cable, not its
@@ -223,7 +238,8 @@ export function wireRefIndex(doc: HarnessDocument): Map<Id, string> {
  * it one. For derived wire rows, `addLengthMm` shows how much of `lengthMm` is the
  * strip/termination/service-loop allowance (0 = bare routed centreline).
  */
-export function computeCutList(doc: HarnessDocument): CutRow[] {
+export function computeCutList(given: HarnessDocument): CutRow[] {
+  const doc = withOwnWireIds(given)
   const wireIdx = wireRefIndex(doc)
   const rows: CutRow[] = doc.wires
     .filter((w) => w.cableId == null)

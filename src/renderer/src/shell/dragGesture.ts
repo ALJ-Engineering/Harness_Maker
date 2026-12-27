@@ -1,7 +1,7 @@
 import type { HarnessDocument, Id } from '@shared/model/schema'
 import { computeFormboard } from '@shared/model/formboard'
 import { labelTrack, projectFraction } from '@shared/model/treatments'
-import type { AnchorMove, BlockMove, HarnessState, PaneView, TextMove } from '../store'
+import type { AnchorMove, BlockMove, CanvasView, HarnessState, TextMove } from '../store'
 import type { FlowNode } from '../flow/toFlow'
 
 /**
@@ -23,7 +23,7 @@ export type DragOutcome =
  */
 export function dragOutcome(
   doc: HarnessDocument,
-  mode: PaneView,
+  mode: CanvasView,
   dragged: FlowNode[]
 ): DragOutcome {
   // Bundle authoring (formboard, mechanical): dropping a SINGLE branch point

@@ -5,6 +5,7 @@ import {
   serializeLibraryPart,
   refOf,
   newLibraryPart,
+  circuitErrors,
   type LibraryCableCore,
   type LibraryPart
 } from './librarySchema'
@@ -106,9 +107,9 @@ describe('cable block (library 1.1.0)', () => {
   const withCable = (cable: unknown): string => JSON.stringify({ ...can, cable })
   const core: LibraryCableCore = { name: '1', color: 'BK', gauge: { value: 1, unit: 'mm2' } }
 
-  it('is library 1.2.0', () => {
-    expect(LIBRARY_VERSION).toBe('1.3.0')
-    expect(JSON.parse(serializeLibraryPart(can)).libraryVersion).toBe('1.3.0')
+  it('is library 1.4.0', () => {
+    expect(LIBRARY_VERSION).toBe('1.4.0')
+    expect(JSON.parse(serializeLibraryPart(can)).libraryVersion).toBe('1.4.0')
   })
   it('round-trips a CAN cable unchanged', () => {
     expect(parseLibraryPart(serializeLibraryPart(can))).toEqual({ part: can })
@@ -184,5 +185,137 @@ describe('connector face view (library 1.2.0)', () => {
   })
   it('an older connector record without one parses as before', () => {
     expect(fv(housing(undefined))).toBeUndefined()
+  })
+})
+
+describe('connector circuit block (library 1.4.0)', () => {
+  const positions = ['A1', 'A2', '11', '12', '14', '21', '22', '23'] // the last three are free
+  const coil = { key: 'coil', symbol: 'coil', pins: { '1': 'A1', '2': 'A2' } }
+  const c1 = { key: 'c1', symbol: 'changeover', pins: { com: '11', nc: '12', no: '14' } }
+  // The example record of the design, §4.2.
+  const example = { role: 'other', units: [coil, c1] }
+  const record = (circuit: unknown): string =>
+    JSON.stringify({
+      libraryVersion: LIBRARY_VERSION,
+      partNumber: 'EX-RELAY',
+      kind: 'connector',
+      description: 'relay',
+      connector: { cavities: positions.map((position) => ({ position })), circuit }
+    })
+  const parsed = (circuit: unknown): unknown => {
+    const r = parseLibraryPart(record(circuit))
+    return 'part' in r ? r.part.connector?.circuit : r
+  }
+
+  it('round-trips the design example unchanged', () => {
+    const r = parseLibraryPart(record(example))
+    if (!('part' in r)) throw new Error(r.error)
+    expect(r.part.connector?.circuit).toEqual(example)
+    expect(serializeLibraryPart(r.part)).toContain(JSON.stringify(example, null, 2).split('\n').join('\n    '))
+    expect(circuitErrors(example, positions)).toEqual([])
+  })
+
+  it('round-trips a box unit and unit roles', () => {
+    const block = {
+      units: [{ key: 'supply', role: 'supply', symbol: 'box', top: ['A1'], bottom: ['A2'], left: ['11'], right: ['12'] }]
+    }
+    expect(parsed(block)).toEqual(block)
+    expect(circuitErrors(block, positions)).toEqual([])
+  })
+
+  it('takes a normally closed push button with the pins of nc, and says which one is missing', () => {
+    const block = (pins: Record<string, string>, symbol = 'pushbutton-nc') => ({ units: [{ key: 'b', symbol, pins }] })
+    const whole = block({ '1': '21', '2': '22' })
+    expect(parsed(whole)).toEqual(whole)
+    expect(circuitErrors(whole, positions)).toEqual([])
+    const said = circuitErrors(block({ '1': '21' }), positions)
+    expect(said).toHaveLength(1)
+    expect(said).toEqual(circuitErrors(block({ '1': '21' }, 'nc'), positions))
+  })
+
+  // [what is wrong, the bad unit, what circuitErrors says about it]
+  const badUnits: [string, unknown, string][] = [
+    ['not an object', 'x', 'circuit unit #3: not an object'],
+    ['no key', { symbol: 'lamp', pins: { '1': '21', '2': '22' } }, 'circuit unit #3: needs a key of letters, digits, _ or -'],
+    ['a key with a space', { key: 'a b', symbol: 'box', top: ['21'] }, 'circuit unit #3: needs a key of letters, digits, _ or -'],
+    ['the reserved key device', { key: 'device', symbol: 'box', top: ['21'] }, "circuit unit 'device': the key is reserved"],
+    ['the reserved key rest', { key: 'rest', symbol: 'box', top: ['21'] }, "circuit unit 'rest': the key is reserved"],
+    ['the reserved key self', { key: 'self', symbol: 'box', top: ['21'] }, "circuit unit 'self': the key is reserved"],
+    ['a repeated key', { key: 'coil', symbol: 'box', top: ['21'] }, "circuit unit 'coil': duplicate key"],
+    ['an unknown symbol', { key: 'u', symbol: 'widget', pins: {} }, "circuit unit 'u': unknown symbol 'widget'"],
+    ['a prototype name as symbol', { key: 'u', symbol: 'toString', pins: {} }, "circuit unit 'u': unknown symbol 'toString'"],
+    ['an unmapped pin', { key: 'u', symbol: 'lamp', pins: { '1': '21' } }, "circuit unit 'u': pin '2' is not mapped"],
+    ['a pin the symbol lacks', { key: 'u', symbol: 'lamp', pins: { '1': '21', '2': '22', '3': '23' } }, "circuit unit 'u': symbol 'lamp' has no pin '3'"],
+    ['a pin with no cavity name', { key: 'u', symbol: 'lamp', pins: { '1': '21', '2': 12 } }, "circuit unit 'u': pin '2' is not mapped"],
+    ['a missing cavity', { key: 'u', symbol: 'lamp', pins: { '1': '21', '2': '15' } }, "circuit unit 'u': no cavity '15'"],
+    ['a cavity of an earlier unit', { key: 'u', symbol: 'lamp', pins: { '1': '21', '2': 'A1' } }, "circuit unit 'u': cavity 'A1' is already used"],
+    ['a cavity used twice in the unit', { key: 'u', symbol: 'box', top: ['21'], bottom: ['21'] }, "circuit unit 'u': cavity '21' is already used"],
+    ['a box with no cavity', { key: 'u', symbol: 'box', top: [] }, "circuit unit 'u': the box names no cavity"],
+    ['a box side that is not a list', { key: 'u', symbol: 'box', top: '21' }, "circuit unit 'u': 'top' is not a list of cavities"]
+  ]
+  it.each(badUnits)('drops a unit with %s, keeps the others, and reports it', (_what, bad, message) => {
+    // After the units it collides with: of two that share, the later one is the bad one.
+    const block = { role: 'other', units: [coil, c1, bad] }
+    expect(parsed(block)).toEqual({ role: 'other', units: [coil, c1] })
+    const r = parseLibraryPart(record(block))
+    expect(r).toHaveProperty('part')
+    expect(circuitErrors(block, positions)).toEqual([message])
+  })
+
+  it('reports a field that a unit does not have, and reads the rest of it', () => {
+    const takes = '(it takes top, bottom, left, right)'
+    const box = { key: 'u', symbol: 'box', top: ['21'] }
+    const cases: [object, object, string[]][] = [
+      [{ ...box, botom: ['22'] }, box, [`a box has no field 'botom' ${takes}`]],
+      [{ ...box, pins: { '1': '22' }, note: 'x' }, box, [`a box has no field 'pins' ${takes}`, `a box has no field 'note' ${takes}`]],
+      [{ ...coil, top: ['21'] }, coil, ["symbol 'coil' has no field 'top' (it takes pins)"]]
+    ]
+    for (const [given, kept, said] of cases) {
+      expect(parsed({ units: [given] })).toEqual({ units: [kept] })
+      const { key } = given as { key: string }
+      expect(circuitErrors({ units: [given] }, positions)).toEqual(said.map((s) => `circuit unit '${key}': ${s}`))
+    }
+    // The only side misspelt: the unit is gone, and both are said.
+    expect(circuitErrors({ units: [{ key: 'u', symbol: 'box', botom: ['22'] }] }, positions)).toEqual([
+      "circuit unit 'u': the box names no cavity",
+      `circuit unit 'u': a box has no field 'botom' ${takes}`
+    ])
+    // Of a symbol that is not known nothing more is.
+    expect(circuitErrors({ units: [{ key: 'u', symbol: 'widget', top: ['22'] }] }, positions)).toEqual([
+      "circuit unit 'u': unknown symbol 'widget'"
+    ])
+  })
+
+  it('keeps the earlier of two units that share a cavity', () => {
+    const first = { key: 'first', symbol: 'box', top: ['11'] }
+    expect(parsed({ units: [first, c1] })).toEqual({ units: [first] })
+    expect(circuitErrors({ units: [first, c1] }, positions)).toEqual(["circuit unit 'c1': cavity '11' is already used"])
+  })
+
+  it('a dropped unit claims neither its key nor its cavities', () => {
+    const bad = { key: 'c1', symbol: 'lamp', pins: { '1': '11', '2': '15' } }
+    expect(parsed({ units: [bad, c1] })).toEqual({ units: [c1] })
+  })
+
+  it('drops an unknown role and keeps the unit', () => {
+    const block = { role: 'nope', units: [{ ...coil, role: 'x' }] }
+    expect(parsed(block)).toEqual({ units: [coil] })
+    expect(circuitErrors(block, positions)).toEqual(["circuit: unknown role 'nope'", "circuit unit 'coil': unknown role 'x'"])
+  })
+
+  it('keeps a block with a valid role or a valid unit, omits it otherwise', () => {
+    expect(parsed({ role: 'input', units: [] })).toEqual({ role: 'input', units: [] })
+    expect(parsed({ role: 'input', units: 'x' })).toEqual({ role: 'input', units: [] })
+    expect(parsed({ units: [] })).toBeUndefined()
+    expect(parsed({ role: 'nope', units: [] })).toBeUndefined()
+    expect(parsed('x')).toBeUndefined()
+    expect(parsed(null)).toBeUndefined()
+  })
+
+  it('reports a block or a units list of the wrong shape', () => {
+    expect(circuitErrors(undefined, positions)).toEqual([])
+    expect(circuitErrors('x', positions)).toEqual(['circuit is not an object'])
+    expect(circuitErrors(null, positions)).toEqual(['circuit is not an object'])
+    expect(circuitErrors({ role: 'input' }, positions)).toEqual(['circuit: units is not a list'])
   })
 })

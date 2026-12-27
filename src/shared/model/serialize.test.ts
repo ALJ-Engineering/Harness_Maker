@@ -218,8 +218,8 @@ describe('schema-version gate (item 5)', () => {
   })
 
   it('migrates an older minor version and stamps the current one', () => {
-    expect(parseDocument('{"schemaVersion":"0.1.0"}').schemaVersion).toBe('0.6.5')
-    expect(SCHEMA_VERSION).toBe('0.6.5')
+    expect(parseDocument('{"schemaVersion":"0.1.0"}').schemaVersion).toBe('0.7.0')
+    expect(SCHEMA_VERSION).toBe('0.7.0')
   })
 })
 
@@ -263,7 +263,7 @@ describe('drawing.blocks', () => {
     const d = emptyDocument()
     const text = serializeDocument({ ...d, schemaVersion: '0.2.0' })
     const { doc, migrated } = parseDocumentWithNotes(text)
-    expect(doc.schemaVersion).toBe('0.6.5')
+    expect(doc.schemaVersion).toBe('0.7.0')
     expect(doc.drawing.blocks).toBeUndefined()
     expect(migrated).toEqual([])
   })
@@ -326,7 +326,7 @@ describe('0.3 → 0.4 migration: body-keyed route nodes', () => {
 
   it('re-keys segment ends to bodies and coalesces the coincident pair', () => {
     const { doc, migrated } = parseDocumentWithNotes(legacy())
-    expect(doc.schemaVersion).toBe('0.6.5')
+    expect(doc.schemaVersion).toBe('0.7.0')
     expect(doc.segments).toEqual([{ id: 's1', from: { type: 'body', refId: 'x1' }, to: { type: 'body', refId: 'ft' } }])
     expect(doc.wireRoutes).toEqual([{ wireId: 'w1', path: ['s1'] }, { wireId: 'w2', path: ['s1'] }])
     expect(doc.bundles[0].segmentIds).toEqual(['s1'])
@@ -473,7 +473,7 @@ describe('designator backfill', () => {
     )
     expect(doc.freeTerminals[0].designator).toBe('T1')
     expect(doc.splices.map((s) => s.designator)).toEqual(['SP1', 'SP2'])
-    expect(doc.schemaVersion).toBe('0.6.5')
+    expect(doc.schemaVersion).toBe('0.7.0')
     expect(migrated.filter((m) => m.startsWith('designators'))).toEqual([NOTE(3)])
   })
   it('a blank designator in a 0.5.0 file is backfilled', () => {
@@ -560,5 +560,75 @@ describe('drawing.toleranceTable (0.6.2)', () => {
     expect(doc.drawing.blocks).toBeUndefined()
     expect(migrated).toContain('invalid length-tolerance entry dropped')
     expect(migrated).toContain('invalid drawing-block position dropped')
+  })
+})
+
+describe('drawing.type and circuit (0.7.0)', () => {
+  const load = (extra: object) => parseDocumentWithNotes(JSON.stringify({ schemaVersion: '0.6.5', ...extra }))
+  const NOTE_TYPE = 'unknown drawing.type — opened as formboard'
+  const NOTE_ENTRY = 'invalid circuit layout entry dropped'
+
+  it('adds neither key to a file without them, and notes nothing', () => {
+    const { doc, migrated } = parseDocumentWithNotes(serializeDocument(emptyDocument()))
+    expect('type' in doc.drawing).toBe(false)
+    expect('circuit' in doc).toBe(false)
+    expect(migrated).toEqual([])
+  })
+
+  it.each(['formboard', 'circuit'])('keeps drawing.type %s', (type) => {
+    const { doc, migrated } = load({ drawing: { type } })
+    expect(doc.drawing.type).toBe(type)
+    expect(migrated).toEqual([])
+  })
+
+  it('drops an unknown drawing.type with a note', () => {
+    const { doc, migrated } = load({ drawing: { type: 'plan' } })
+    expect('type' in doc.drawing).toBe(false)
+    expect(migrated).toEqual([NOTE_TYPE])
+  })
+
+  it('drops bad circuit entries with one note', () => {
+    const { doc, migrated } = load({
+      connectors: [{ id: 'c1', designator: 'EX-K1', cavities: [] }],
+      circuit: {
+        rails: [{ id: 'r1', name: 'A', side: 'top', spliceIds: ['ghost'] }],
+        sheets: [{ id: 'sh1' }],
+        placements: [
+          { ownerId: 'c1', unit: 'coil', sheetId: 'sh1', column: 0, row: 0 },
+          { ownerId: 'ghost', unit: 'coil', sheetId: 'sh1', column: 1, row: 0 }
+        ]
+      }
+    })
+    expect(doc.circuit!.rails).toEqual([])
+    expect(doc.circuit!.placements).toHaveLength(1)
+    expect(migrated).toEqual([NOTE_ENTRY])
+  })
+
+  it('removes the circuit key when nothing is left of it', () => {
+    const { doc, migrated } = load({ circuit: 7 })
+    expect('circuit' in doc).toBe(false)
+    expect(migrated).toEqual([NOTE_ENTRY])
+  })
+
+  it('round-trips a full circuit section byte for byte', () => {
+    const d = emptyDocument()
+    d.drawing.type = 'circuit'
+    d.connectors = [{ id: 'c1', designator: 'EX-K1', cavities: [] }]
+    d.splices = [
+      { id: 's1', designator: 'SP1', kind: 'clip' },
+      { id: 's2', designator: 'SP2', kind: 'clip' }
+    ]
+    d.circuit = {
+      rails: [{ id: 'r1', name: '+24 V', side: 'top', spliceIds: ['s1'] }],
+      sheets: [{ id: 'sh1', title: 'Supply' }, { id: 'sh2' }],
+      placements: [
+        { ownerId: 'c1', unit: 'coil', sheetId: 'sh2', column: 9, row: 4 },
+        { ownerId: 's2', unit: 'self', sheetId: 'sh1', column: 0, row: 0 }
+      ]
+    }
+    const text = serializeDocument(d)
+    const { doc, migrated } = parseDocumentWithNotes(text)
+    expect(serializeDocument(doc)).toBe(text)
+    expect(migrated).toEqual([])
   })
 })

@@ -16,8 +16,16 @@ const UNIT_OPTS: { value: LengthToleranceBand['unit']; label: string }[] = [
  * (+) and shorter (−) a wire may be, and whether those are mm or %. Every
  * commit goes through `setToleranceTable`, one undo step each.
  */
-export function ToleranceProperties({ table }: { table: ToleranceTable | undefined }): React.JSX.Element {
+export function ToleranceProperties({
+  table,
+  circuit
+}: {
+  table: ToleranceTable | undefined
+  /** The document is a PLC schematic: the table is on its formboard only, and lengths are typed, not drawn. */
+  circuit?: boolean
+}): React.JSX.Element {
   const setToleranceTable = useHarnessStore((s) => s.setToleranceTable)
+  const nominal = circuit ? 'the typed length' : 'drawn'
 
   return (
     <>
@@ -37,6 +45,7 @@ export function ToleranceProperties({ table }: { table: ToleranceTable | undefin
           </button>
         )}
       </div>
+      {circuit && <p className="plc__hint">For the Formboard view only.</p>}
       {table && (
         <>
           <Field label="Title">
@@ -50,8 +59,8 @@ export function ToleranceProperties({ table }: { table: ToleranceTable | undefin
             <thead>
               <tr>
                 <th title="Wires up to this length, mm. Blank: everything longer.">Up to mm</th>
-                <th title="How much longer than drawn">+</th>
-                <th title="How much shorter than drawn">−</th>
+                <th title={`How much longer than ${nominal}`}>+</th>
+                <th title={`How much shorter than ${nominal}`}>−</th>
                 <th>Unit</th>
                 <th />
               </tr>

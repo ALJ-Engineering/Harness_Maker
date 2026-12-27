@@ -1,4 +1,5 @@
 import type { FreeTerminalKind, Gauge, PartRef, SpliceKind } from '../model/schema'
+import { SYMBOL_PINS, type SymbolName } from '../circuit/symbols/pins'
 import { sanitisePartNumber } from './images'
 
 /**
@@ -7,7 +8,7 @@ import { sanitisePartNumber } from './images'
  * document references parts by `PartRef` only and must open without any
  * library present. Versioned independently.
  */
-export const LIBRARY_VERSION = '1.3.0'
+export const LIBRARY_VERSION = '1.4.0'
 
 export const PART_KINDS = [
   'connector', 'pin', 'seal', 'plug', 'accessory',
@@ -58,6 +59,24 @@ export interface LibraryPicture {
   widthMm?: number
 }
 
+export const CIRCUIT_ROLES = ['supply', 'safety', 'input', 'output', 'other'] as const
+/** Which sheet of a PLC schematic a device or unit is proposed for. Nothing else. */
+export type CircuitRole = (typeof CIRCUIT_ROLES)[number]
+
+/** One drawn unit of a device: a symbol, and which cavity each of its pins is. */
+export type LibraryCircuitUnit =
+  | { key: string; role?: CircuitRole; symbol: 'box'; top?: string[]; bottom?: string[]; left?: string[]; right?: string[] }
+  | { key: string; role?: CircuitRole; symbol: Exclude<SymbolName, 'box'>; pins: Record<string, string> }
+
+/**
+ * How a PLC schematic draws a device (1.4.0). It names cavities and symbols only:
+ * no wire, colour, terminal or net — the drawing reads those from the harness.
+ */
+export interface LibraryCircuit {
+  role?: CircuitRole
+  units: LibraryCircuitUnit[]
+}
+
 export interface LibraryPart {
   libraryVersion: string
   partNumber: string
@@ -72,6 +91,7 @@ export interface LibraryPart {
     matesWith?: string
     cavities: LibraryCavity[]
     faceView?: LibraryFaceView
+    circuit?: LibraryCircuit
   }
   terminal?: { kind: FreeTerminalKind; studMm?: number; gaugeMm2?: GaugeRange }
   splice?: { kind: SpliceKind; gaugeMm2?: GaugeRange }
@@ -160,6 +180,124 @@ function parseCores(v: unknown): LibraryCableCore[] | string {
   return out
 }
 
+const UNIT_KEY = /^[A-Za-z0-9_-]+$/
+/** Keys the drawing uses itself: the automatic units `device` and `rest`, and `self`. */
+const RESERVED_UNIT_KEYS: readonly string[] = ['device', 'rest', 'self']
+const BOX_SIDES = ['top', 'bottom', 'left', 'right'] as const
+
+const isRole = (v: unknown): v is CircuitRole => (CIRCUIT_ROLES as readonly unknown[]).includes(v)
+
+/** The fields that a unit with this symbol does not have, as errors. Every unit has a key, a role and a symbol. */
+function strayFields(u: Rec): string[] {
+  const box = u.symbol === 'box'
+  if (!box && !(typeof u.symbol === 'string' && Object.hasOwn(SYMBOL_PINS, u.symbol))) return []
+  const own: readonly string[] = box ? BOX_SIDES : ['pins']
+  return Object.keys(u)
+    .filter((field) => !['key', 'role', 'symbol', ...own].includes(field))
+    .map((field) => `${box ? 'a box' : `symbol '${u.symbol}'`} has no field '${field}' (it takes ${own.join(', ')})`)
+}
+
+/** A unit's symbol and its cavities: the unit without key and role, the cavities it names, what is wrong. */
+function readSymbol(u: Rec): { body: Rec; cavities: string[]; problems: string[] } {
+  const body: Rec = { symbol: u.symbol }
+  const cavities: string[] = []
+  const problems: string[] = []
+  if (u.symbol === 'box') {
+    for (const side of BOX_SIDES) {
+      const list = u[side]
+      if (list === undefined) continue
+      if (!Array.isArray(list) || !list.every((c): c is string => typeof c === 'string')) {
+        problems.push(`'${side}' is not a list of cavities`)
+        continue
+      }
+      body[side] = [...list]
+      cavities.push(...list)
+    }
+    if (cavities.length === 0 && problems.length === 0) problems.push('the box names no cavity')
+  } else if (typeof u.symbol === 'string' && Object.hasOwn(SYMBOL_PINS, u.symbol)) {
+    const table = SYMBOL_PINS[u.symbol as keyof typeof SYMBOL_PINS]
+    const pins = isRec(u.pins) ? u.pins : {}
+    for (const name of Object.keys(table))
+      if (!Object.hasOwn(pins, name) || typeof pins[name] !== 'string') problems.push(`pin '${name}' is not mapped`)
+    const mapped: [string, string][] = []
+    for (const [name, cavity] of Object.entries(pins)) {
+      if (!Object.hasOwn(table, name)) problems.push(`symbol '${u.symbol}' has no pin '${name}'`)
+      else if (typeof cavity === 'string') mapped.push([name, cavity])
+    }
+    body.pins = Object.fromEntries(mapped)
+    cavities.push(...mapped.map(([, cavity]) => cavity))
+  } else {
+    problems.push(`unknown symbol '${String(u.symbol)}'`)
+  }
+  return { body, cavities, problems }
+}
+
+/**
+ * The one reading of a `circuit` block, so the lenient parser and `circuitErrors`
+ * cannot disagree: what survives of it (a bad unit or role is dropped), and why.
+ * `positions` are the record's cavity positions.
+ */
+function readCircuit(raw: unknown, positions: readonly string[]): { circuit?: LibraryCircuit; errors: string[] } {
+  if (raw === undefined) return { errors: [] }
+  if (!isRec(raw)) return { errors: ['circuit is not an object'] }
+  const errors: string[] = []
+  const units: LibraryCircuitUnit[] = []
+  const keys = new Set<string>()
+  const used = new Set<string>()
+  if (raw.role !== undefined && !isRole(raw.role)) errors.push(`circuit: unknown role '${String(raw.role)}'`)
+  if (!Array.isArray(raw.units)) errors.push('circuit: units is not a list')
+
+  const list: unknown[] = Array.isArray(raw.units) ? raw.units : []
+  list.forEach((u, i) => {
+    if (!isRec(u)) {
+      errors.push(`circuit unit #${i + 1}: not an object`)
+      return
+    }
+    const key = typeof u.key === 'string' && UNIT_KEY.test(u.key) ? u.key : undefined
+    const at = key ? `circuit unit '${key}'` : `circuit unit #${i + 1}`
+    const problems: string[] = []
+    if (!key) problems.push('needs a key of letters, digits, _ or -')
+    else if (RESERVED_UNIT_KEYS.includes(key)) problems.push('the key is reserved')
+    else if (keys.has(key)) problems.push('duplicate key')
+
+    const symbol = readSymbol(u)
+    problems.push(...symbol.problems)
+    const own = new Set<string>()
+    for (const cavity of symbol.cavities) {
+      if (!positions.includes(cavity)) problems.push(`no cavity '${cavity}'`)
+      else if (used.has(cavity) || own.has(cavity)) problems.push(`cavity '${cavity}' is already used`)
+      own.add(cavity)
+    }
+
+    // A field it does not have, or a bad role, costs only that.
+    errors.push(...[...problems, ...strayFields(u)].map((p) => `${at}: ${p}`))
+    if (u.role !== undefined && !isRole(u.role)) errors.push(`${at}: unknown role '${String(u.role)}'`)
+    if (!key || problems.length > 0) return
+    // Only a kept unit claims its key and cavities, so of two that share, the earlier stays.
+    keys.add(key)
+    for (const cavity of own) used.add(cavity)
+    units.push({ key, ...(isRole(u.role) ? { role: u.role } : {}), ...symbol.body } as LibraryCircuitUnit)
+  })
+
+  if (isRole(raw.role)) return { circuit: { role: raw.role, units }, errors }
+  return units.length > 0 ? { circuit: { units }, errors } : { errors }
+}
+
+/** Everything wrong with a `circuit` block, one line each; `library put` refuses on any. */
+export function circuitErrors(raw: unknown, positions: readonly string[]): string[] {
+  return readCircuit(raw, positions).errors
+}
+
+/** The cavities that no unit of the `circuit` block names. Without units the device is one box, and none is left out. */
+export function cavitiesNotInUnit({ connector }: LibraryPart): string[] {
+  const units = connector?.circuit?.units ?? []
+  if (!connector || units.length === 0) return []
+  const named = new Set(
+    units.flatMap((u) => (u.symbol === 'box' ? BOX_SIDES.flatMap((side) => u[side] ?? []) : Object.values(u.pins)))
+  )
+  return connector.cavities.map((c) => c.position).filter((position) => !named.has(position))
+}
+
 /**
  * Parse one library file. Never throws. `expectedStem` (the file's stem) is
  * checked against `sanitisePartNumber(partNumber)` because the stem is how the
@@ -185,11 +323,8 @@ export function parseLibraryPart(
   if (expectedStem !== undefined && sanitisePartNumber(partNumber) !== expectedStem)
     return { error: `partNumber "${partNumber}" does not match file stem "${expectedStem}"` }
 
-  // The file's own `libraryVersion` field is ignored and overwritten with the
-  // running app's `LIBRARY_VERSION`. 1.1.0 is additive (the optional `cable`
-  // block), as are 1.2.0 (the optional `connector.faceView`) and 1.3.0 (the optional `picture`), so no major-version gate is needed yet; add one here (read
-  // `raw.libraryVersion`, refuse or migrate an incompatible major) when the format
-  // first changes incompatibly.
+  // The file's own `libraryVersion` is ignored: every version so far only added
+  // optional blocks. Check it here once the format changes incompatibly.
   const part: LibraryPart = { libraryVersion: LIBRARY_VERSION, partNumber, kind, description: raw.description }
   const manufacturer = optStr(raw.manufacturer)
   const datasheetUrl = optStr(raw.datasheetUrl)
@@ -220,6 +355,8 @@ export function parseLibraryPart(
       const w = optNum(fv.widthMm)
       if (w !== undefined && w > 0) part.connector.faceView.widthMm = w
     }
+    const { circuit } = readCircuit(raw.connector.circuit, cavities.map((c) => c.position))
+    if (circuit) part.connector.circuit = circuit
   }
   if (kind === 'terminal' && isRec(raw.terminal)) {
     const k = optStr(raw.terminal.kind)

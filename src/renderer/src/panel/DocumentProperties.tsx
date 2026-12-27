@@ -1,6 +1,6 @@
 import { useHarnessStore } from '../store'
 import { Field, TextEdit, SelectEdit, NumberEdit } from './fields'
-import type { HarnessDocument, PaperSize, Approval } from '@shared/model/schema'
+import type { HarnessDocument, PaperSize, Approval, DrawingType } from '@shared/model/schema'
 import {
   DEFAULT_CONFIDENTIALITY,
   PLOTTER_MAX_LENGTH_MM,
@@ -10,6 +10,13 @@ import {
 } from '@shared/model/schema'
 import { plotterLengthMm, withPaper } from './sheetEdit'
 import { ToleranceProperties } from './ToleranceProperties'
+import { CircuitProperties } from './CircuitProperties'
+import { planDrawingType } from '@shared/circuit/edit'
+import { isCircuit } from '@shared/model/circuitLayout'
+import { DRAWING_TYPE_LABEL } from '@shared/model/describe'
+import type { PartsLibrary } from '../usePartsLibrary'
+
+const TYPE_OPTS = (['formboard', 'circuit'] as const).map((value) => ({ value, label: DRAWING_TYPE_LABEL[value] }))
 
 const PAPER_OPTS: { value: PaperSize; label: string }[] = [
   { value: 'A4', label: 'A4' },
@@ -36,7 +43,8 @@ const APPROVAL_ROWS: { key: ApprovalKey; label: string }[] = [
 ]
 
 /**
- * Document-level properties shown when nothing is selected: the drawing sheet
+ * Document-level properties shown when nothing is selected: the drawing type,
+ * for a PLC schematic its rails and sheets (`CircuitProperties`), the drawing sheet
  * (paper + orientation, and the roll length for the plotter — the one sheet the
  * formboard shows and the PDF prints; it grows right and down from its pinned
  * top-left, `drawing.sheetOrigin`, which nothing here touches) and the
@@ -45,7 +53,14 @@ const APPROVAL_ROWS: { key: ApprovalKey; label: string }[] = [
  * clears the field (stored as `undefined`) rather than persisting `""`, so the
  * block stays clean for export/print.
  */
-export function DocumentProperties({ doc }: { doc: HarnessDocument }): React.JSX.Element {
+export function DocumentProperties({
+  doc,
+  library
+}: {
+  doc: HarnessDocument
+  library: Pick<PartsLibrary, 'dir' | 'parts' | 'catalog'>
+}): React.JSX.Element {
+  const editCircuit = useHarnessStore((s) => s.editCircuit)
   const setSheet = useHarnessStore((s) => s.setSheet)
   const setTitleBlock = useHarnessStore((s) => s.setTitleBlock)
   const gridVisible = useHarnessStore((s) => s.gridVisible)
@@ -53,6 +68,7 @@ export function DocumentProperties({ doc }: { doc: HarnessDocument }): React.JSX
   const setGridVisible = useHarnessStore((s) => s.setGridVisible)
   const setGridMm = useHarnessStore((s) => s.setGridMm)
   const tb = doc.drawing.titleBlock ?? {}
+  const circuit = isCircuit(doc)
 
   const setField =
     (field: 'title' | 'partNumber' | 'description' | 'revision' | 'confidentiality') =>
@@ -70,7 +86,17 @@ export function DocumentProperties({ doc }: { doc: HarnessDocument }): React.JSX
     <div className="panel__section">
       <div className="panel__kind">Document</div>
 
-      <div className="panel__subhead">Sheet</div>
+      <Field label="Drawing type">
+        <SelectEdit<DrawingType>
+          value={doc.drawing.type ?? 'formboard'}
+          options={TYPE_OPTS}
+          onCommit={(type) => editCircuit((d) => planDrawingType(d, type))}
+        />
+      </Field>
+      {circuit && <CircuitProperties doc={doc} library={library} />}
+
+      <div className="panel__subhead">{circuit ? 'Formboard sheet' : 'Sheet'}</div>
+      {circuit && <p className="plc__hint">For the Formboard view only. The PLC schematic always prints on A3 landscape.</p>}
       <Field label="Paper">
         <SelectEdit
           value={doc.drawing.sheet.paper}
@@ -156,7 +182,7 @@ export function DocumentProperties({ doc }: { doc: HarnessDocument }): React.JSX
         />
       </Field>
 
-      <ToleranceProperties table={doc.drawing.toleranceTable} />
+      <ToleranceProperties table={doc.drawing.toleranceTable} circuit={circuit} />
     </div>
   )
 }

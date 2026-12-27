@@ -1,5 +1,6 @@
 import type { HarnessDocument, RouteNode, Id, Vec2, Segment, Span, Bundle } from './schema'
 import { bodyKey, endpointBodyKey } from './endpoints'
+import { isCircuit } from './circuitLayout'
 
 /** A stable key for a route-node: `b:<branchId>` or `n:<bodyRefId>`. */
 export function routeNodeKey(node: RouteNode): string {
@@ -35,6 +36,15 @@ export const BROKEN_LENGTH_TOL_MM = 0.5
 export function effectiveSegmentLengthMm(doc: HarnessDocument, segmentId: Id): number | null {
   const typed = doc.segments.find((s) => s.id === segmentId)?.specifiedLengthMm
   return typed != null ? typed : segmentLengthMm(doc, segmentId)
+}
+
+/**
+ * The segment length that goes into a cut length (wires, sleeving, tape). Nobody
+ * arranges the formboard of a circuit project, so only a typed length counts there.
+ */
+export function manufacturingSegmentLengthMm(doc: HarnessDocument, segmentId: Id): number | null {
+  if (!isCircuit(doc)) return effectiveSegmentLengthMm(doc, segmentId)
+  return doc.segments.find((s) => s.id === segmentId)?.specifiedLengthMm ?? null
 }
 
 /**
@@ -109,7 +119,7 @@ export interface WireLength {
 export function spanLengthMm(doc: HarnessDocument, span: Span): number | null {
   const { segmentIds, startFraction = 0, endFraction = 1 } = span
   if (segmentIds.length === 0) return 0
-  const lengths: (number | null)[] = segmentIds.map((id) => effectiveSegmentLengthMm(doc, id))
+  const lengths: (number | null)[] = segmentIds.map((id) => manufacturingSegmentLengthMm(doc, id))
   if (lengths.some((l) => l == null)) return null
   const lens = lengths as number[]
   let total = lens.reduce((s, l) => s + l, 0)
@@ -134,7 +144,7 @@ export function spanPieceLengthsMm(doc: HarnessDocument, span: Span): (number | 
   const { segmentIds, startFraction = 0, endFraction = 1 } = span
   const last = segmentIds.length - 1
   return segmentIds.map((id, i) => {
-    const len = effectiveSegmentLengthMm(doc, id)
+    const len = manufacturingSegmentLengthMm(doc, id)
     if (len == null) return null
     const from = i === 0 ? startFraction : 0
     const to = i === last ? endFraction : 1
@@ -166,7 +176,7 @@ export function wireLength(doc: HarnessDocument, wireId: Id): WireLength {
   }
   let sum = 0
   for (const segId of route.path) {
-    const len = effectiveSegmentLengthMm(doc, segId)
+    const len = manufacturingSegmentLengthMm(doc, segId)
     if (len == null) return { mm: null, source: 'unknown' }
     sum += len
   }

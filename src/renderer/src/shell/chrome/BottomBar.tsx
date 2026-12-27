@@ -32,6 +32,8 @@ export interface BottomBarProps {
   onAdd: (kind: AddKind) => void
   /** Open the parts library browser, to place a body from a library part. */
   onAddFromLibrary: () => void
+  /** The focused pane shows a PLC schematic, which nothing can be added to. */
+  readOnly?: boolean
 }
 
 /** The Add menu — the same three bodies as the schematic right-click. */
@@ -48,11 +50,9 @@ const ADD_ITEMS: { kind: AddKind; label: string }[] = [
  */
 function AddMenu({
   onAdd,
-  onAddFromLibrary
-}: {
-  onAdd: (kind: AddKind) => void
-  onAddFromLibrary: () => void
-}): React.JSX.Element {
+  onAddFromLibrary,
+  readOnly
+}: Pick<BottomBarProps, 'onAdd' | 'onAddFromLibrary' | 'readOnly'>): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -70,6 +70,15 @@ function AddMenu({
       document.removeEventListener('keydown', onKey)
     }
   }, [open])
+  if (readOnly)
+    return (
+      <span className="chip__wrap" title="This is the page as it prints. Add parts in the Schematic or Formboard view.">
+        <button className="chip chip--btn" disabled aria-label="Add">
+          <span className="chip__glyph">＋</span>
+          Add
+        </button>
+      </span>
+    )
   return (
     <div className="vp" ref={rootRef}>
       <button
@@ -113,7 +122,8 @@ function AddMenu({
 }
 
 /** Total cut length for the chip: metres past a metre, whole millimetres below. */
-function formatLength(mm: number): string {
+function formatLength(mm: number | null): string {
+  if (mm === null) return '—'
   return mm >= 1000 ? `${(mm / 1000).toFixed(2)} m` : `${Math.round(mm)} mm`
 }
 
@@ -138,7 +148,8 @@ export function BottomBar({
   toggleTheme,
   onExport,
   onAdd,
-  onAddFromLibrary
+  onAddFromLibrary,
+  readOnly
 }: BottomBarProps): React.JSX.Element {
   // `docStats` runs `computeCutList`, so it is memoised on the document and not
   // recomputed for a selection click, a theme toggle or a DRC recount.
@@ -149,7 +160,7 @@ export function BottomBar({
   return (
     <div className="chrome chrome--bottom">
       <div className="chrome__group">
-        <AddMenu onAdd={onAdd} onAddFromLibrary={onAddFromLibrary} />
+        <AddMenu onAdd={onAdd} onAddFromLibrary={onAddFromLibrary} readOnly={readOnly} />
         <button
           className={`chip chip--btn${drcOpen ? ' chip--on' : ''}${repairCount > 0 ? ' chip--attn' : ''}`}
           onClick={onToggleDrc}
@@ -171,10 +182,13 @@ export function BottomBar({
           )}
           <span className="chip__mute">DRC</span>
         </button>
-        <span className="chip chip--stats" title="Wires · total cut length · sheet">
+        <span
+          className="chip chip--stats"
+          title={`Wires · ${stats.partial ? 'total of the cut lengths that are known, not all are' : 'total cut length'} · sheet`}
+        >
           {stats.wires} wires
           <span className="chip__sep" />
-          {formatLength(stats.totalLengthMm)}
+          {formatLength(stats.totalLengthMm) + (stats.partial ? ' partial' : '')}
           <span className="chip__sep" />
           {stats.sheetLabel}
         </span>

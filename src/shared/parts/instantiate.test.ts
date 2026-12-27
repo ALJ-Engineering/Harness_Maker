@@ -25,6 +25,13 @@ describe('instantiateConnector', () => {
     expect(c.cavities[1].pin).toBeUndefined()
     expect(new Set(c.cavities.map((x) => x.id)).size).toBe(2)
   })
+  it('puts none of the circuit block on the document', () => {
+    const relay: LibraryPart = {
+      ...housing,
+      connector: { cavities: [{ position: '1' }, { position: '2' }], circuit: { role: 'input', units: [{ key: 'u', symbol: 'lamp', pins: { '1': '1', '2': '2' } }] } }
+    }
+    expect(JSON.stringify(instantiateConnector(relay, 'X1', resolve, newId))).not.toContain('circuit')
+  })
   it('gives fresh ids on each call', () => {
     const a = instantiateConnector(housing, 'X1', resolve, newId)
     const b = instantiateConnector(housing, 'X2', resolve, newId)
@@ -49,6 +56,43 @@ describe('partFrom*', () => {
   it('connector → part round-trips the template', () => {
     const c = { id: 'c', ...instantiateConnector(housing, 'X1', resolve, newId) }
     expect(partFromConnector(c)).toEqual({ ...housing, connector: { gender: 'male', cavities: [{ position: '1', defaultPin: 'PN-0100', defaultSeal: 'PN-9999' }, { position: '2' }] } })
+  })
+  describe('saving over an existing record', () => {
+    const existing: LibraryPart = {
+      ...housing,
+      datasheetUrl: 'https://example.com/ds.pdf',
+      notes: 'keep me',
+      picture: { widthMm: 22 },
+      connector: {
+        cavities: [{ position: '1' }],
+        matesWith: 'PN-0002',
+        faceView: { side: 'wire', widthMm: 30 },
+        circuit: { role: 'output', units: [{ key: 'u', symbol: 'box', top: ['1', '2'] }] }
+      }
+    }
+    const conn = { id: 'c', ...instantiateConnector(housing, 'X1', resolve, newId) }
+
+    it('keeps what the harness does not hold', () => {
+      const p = partFromConnector(conn, existing)!
+      expect(p).toEqual({
+        ...partFromConnector(conn)!,
+        datasheetUrl: existing.datasheetUrl,
+        notes: existing.notes,
+        picture: existing.picture,
+        connector: {
+          ...partFromConnector(conn)!.connector!,
+          matesWith: 'PN-0002',
+          faceView: existing.connector!.faceView,
+          circuit: existing.connector!.circuit
+        }
+      })
+    })
+    it('takes cavities and gender from the harness, not the record', () => {
+      expect(partFromConnector(conn, existing)!.connector).toMatchObject({ gender: 'male', cavities: partFromConnector(conn)!.connector!.cavities })
+    })
+    it('adds nothing for a record without those fields', () => {
+      expect(partFromConnector(conn, housing)).toStrictEqual(partFromConnector(conn))
+    })
   })
   it('returns null without a primary part number', () => {
     expect(partFromConnector({ id: 'c', designator: 'X1', cavities: [] })).toBeNull()

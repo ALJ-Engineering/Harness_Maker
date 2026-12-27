@@ -2,10 +2,16 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { circuitFixture, generatedFixture } from '@shared/circuit/fixture'
+import { planGenerate } from '@shared/circuit/generate'
+import { resolveUnits } from '@shared/circuit/units'
+import type { HarnessDocument } from '@shared/model/schema'
+import { serializeDocument } from '@shared/model/serialize'
 import { newLibraryPart } from '@shared/parts/librarySchema'
 import { main, USAGE } from './main'
 import type { CliIO } from './io'
-import { full } from './testLibrary'
+import { parseOps } from './ops'
+import { full, makeLibrary } from './testLibrary'
 import { loadHarness } from './session'
 
 let tmp: string
@@ -233,6 +239,33 @@ describe('harness commands', () => {
     expect(out.join('')).toContain(`note: parts library folder ${missing} does not exist`)
   })
 
+  it('a library that cannot be listed is refused with the reason by every command that reads it', async () => {
+    const lib = join(tmp, 'lib')
+    mkdirSync(lib)
+    writeFileSync(join(lib, 'parts'), 'a file')
+    const file = join(tmp, 'm.harness.json')
+    const { doc } = generatedFixture()
+    writeFileSync(file, serializeDocument(doc))
+    const before = readFileSync(file, 'utf8')
+    for (const args of [
+      ['apply', file, rec('ops', [{ op: 'circuit-unplace', unit: 'K1' }])],
+      ['check', file],
+      ['show', file],
+      ['library', 'show', 'PIN-1'],
+      ['library', 'search', 'x']
+    ]) {
+      out = []
+      expect(await run(...args, '--library', lib, '--json'), args.join(' ')).toBe(1)
+      expect(json()).toEqual({ ok: false, errors: [expect.stringContaining(`cannot open parts library ${lib}: ENOTDIR`)] })
+    }
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    // One without the folder of its records has none yet.
+    rmSync(join(lib, 'parts'))
+    expect(await run('library', 'search', 'x', '--library', lib, '--json')).toBe(0)
+    expect(await run('check', file, '--library', lib, '--json')).toBe(0)
+    expect(json().incompleteParts).toContainEqual({ partNumber: 'EX-PLC', reasons: ['EX-PLC: not in library'] })
+  })
+
   it('check without a library still reports and says the incomplete list is unavailable', async () => {
     const file = join(tmp, 'n.harness.json')
     await run('new', file)
@@ -302,6 +335,21 @@ describe('harness commands', () => {
     out = []
     expect(await run('library', 'show', 'W-05', '--library', lib)).toBe(0)
     expect(out.join('')).toContain('picture: yes')
+  })
+
+  it('library put says which terminals the circuit block leaves out', async () => {
+    const lib = await buildLibrary()
+    const device = full(newLibraryPart('connector', 'HSG-2'))
+    device.connector = {
+      cavities: ['1', 'E1', '2', 'E2'].map((position) => ({ position })),
+      circuit: { units: [{ key: 'c', symbol: 'nc', pins: { '1': '1', '2': '2' } }] }
+    }
+    out = []
+    expect(await run('library', 'put', rec('device', device), '--library', lib)).toBe(0)
+    expect(out).toEqual(['replaced HSG-2\nnot in a unit, drawn as a box: E1, E2'])
+    out = []
+    expect(await run('library', 'put', rec('device', device), '--library', lib, '--json')).toBe(0)
+    expect(json()).toEqual({ ok: true, partNumber: 'HSG-2', created: false, problems: [], notInUnit: ['E1', 'E2'] })
   })
 
   it('check on a missing file exits 1 with "cannot open"; new refuses an existing file', async () => {
@@ -390,6 +438,197 @@ describe('harness commands', () => {
     out = []
     await run('check', f)
     expect(out.join('\n')).toMatch(/\[segment-length-off-scale\] Limb typed 450 mm but drawn 300 mm/)
+  })
+
+  it('check reads the symbols of a PLC schematic from the library, and draws boxes without one', async () => {
+    const { doc, parts, catalog } = circuitFixture()
+    const edit = planGenerate(doc, resolveUnits(doc, catalog))
+    if ('error' in edit) throw new Error(edit.error)
+    edit.apply!(doc)
+    const f = join(tmp, 'plc.harness.json')
+    writeFileSync(f, serializeDocument(doc))
+    const { dir } = await makeLibrary(tmp, parts, [])
+    const drawing = async (...library: string[]): Promise<string[]> => {
+      out = []
+      expect(await run('check', f, '--json', ...library)).toBe(0)
+      const { findings } = json() as { findings: { ruleId: string; message: string }[] }
+      expect(findings.some((x) => ['outside-sheet', 'overlap', 'unrouted-wire'].includes(x.ruleId))).toBe(false)
+      return findings.filter((x) => x.ruleId.startsWith('circuit-')).map((x) => `${x.ruleId}: ${x.message}`)
+    }
+    expect(await drawing('--library', dir)).toEqual(['circuit-open-terminals: A1: 1 terminal without a wire (I3)'])
+    const plain = await drawing()
+    expect(plain).toContain(
+      'circuit-unknown-unit: K1: the library has no record of EX-CONTACTOR, so it is drawn as a plain box'
+    )
+    expect(plain).toContain('circuit-cell-conflict: Sheet 1: A1.device and Q1.device overlap.')
+    // The text output has them too.
+    out = []
+    await run('check', f)
+    expect(out.join('\n')).toContain(
+      '[circuit-wire-not-drawn] Wire W1 XL1 – Q1:1 is not drawn: on sheet 1, Q1:1 is in the same place as A1:24V'
+    )
+  })
+
+  it('check tells how to lay out a PLC schematic with an operation, not at the window', async () => {
+    const f = join(tmp, 'm.harness.json')
+    writeFileSync(f, serializeDocument(circuitFixture().doc))
+    expect(await run('check', f)).toBe(0)
+    expect(out[0]).toContain('[circuit-wire-not-drawn] Nothing is placed yet. Run the circuit-generate operation.')
+    expect(out[0]).not.toContain('Press')
+  })
+
+  it('new --type sets the drawing type; formboard is the default and leaves no trace', async () => {
+    const made = async (name: string, ...type: string[]): Promise<string> => {
+      const f = join(tmp, `${name}.harness.json`)
+      expect(await run('new', f, ...type), err.join('')).toBe(0)
+      return readFileSync(f, 'utf8')
+    }
+    expect(JSON.parse(await made('c', '--type', 'circuit')).drawing.type).toBe('circuit')
+    // Ids are random, so compare the drawing section, where the type is.
+    const plain = JSON.parse(await made('plain')).drawing
+    expect(plain).not.toHaveProperty('type')
+    expect(JSON.parse(await made('f', '--type', 'formboard')).drawing).toEqual(plain)
+
+    const f = join(tmp, 'plan.harness.json')
+    expect(await run('new', f, '--type', 'plan')).toBe(2)
+    expect(err.join('')).toContain("--type must be formboard or circuit, not 'plan'")
+    expect(await run('new', f, '--type')).toBe(2)
+    expect(existsSync(f)).toBe(false)
+  })
+
+  describe('show of a PLC schematic', () => {
+    /** The fixture on disk after `mutate`, and its library. */
+    const onDisk = async (mutate: (d: HarnessDocument) => void = () => {}): Promise<{ f: string; dir: string }> => {
+      const { doc, parts } = generatedFixture()
+      mutate(doc)
+      const f = join(tmp, 'plc.harness.json')
+      writeFileSync(f, serializeDocument(doc))
+      return { f, dir: (await makeLibrary(tmp, parts, [])).dir }
+    }
+    const shown = async (...argv: string[]): Promise<string> => {
+      out = []
+      expect(await run('show', ...argv), err.join('')).toBe(0)
+      return out.join('\n')
+    }
+
+    it('--json: rails, sheets with their units, and what has wires but no place', async () => {
+      const { f, dir } = await onDisk((d) => {
+        d.circuit!.placements = d.circuit!.placements.filter((p) => p.unit !== 'coil')
+        delete d.circuit!.sheets[3].title
+      })
+      const r = JSON.parse(await shown(f, '--json', '--library', dir))
+      expect(Object.keys(r)).toEqual(['bodies', 'wireCount', 'cables', 'circuit'])
+      const at = (unit: string, column: number, row: number) => ({ unit, column, row })
+      expect(r.circuit).toEqual({
+        rails: [
+          { name: 'L1', side: 'top', splices: ['XL1'] },
+          { name: 'L2', side: 'top', splices: ['XL2'] },
+          { name: 'L3', side: 'top', splices: ['XL3'] },
+          { name: '+24 V', side: 'top', splices: ['XP1', 'XP2'] },
+          { name: 'PE', side: 'bottom', splices: ['XPE'] },
+          { name: '0 V', side: 'bottom', splices: ['XM1'] }
+        ],
+        sheets: [
+          {
+            number: 1,
+            title: 'Supply',
+            units: [
+              at('A1.supply', 0, 0),
+              at('Q1.main', 1, 0),
+              at('K1.main', 1, 1),
+              at('U1.power', 2, 0),
+              at('M1.motor', 2, 1),
+              at('CBL1.shield:a', 4, 0)
+            ]
+          },
+          { number: 2, title: 'Inputs A1', units: [at('S1.b', 0, 0), at('A1.i1', 0, 1), at('B1.s', 1, 0), at('A1.i2', 1, 1)] },
+          { number: 3, title: 'Outputs A1', units: [at('A1.q1', 0, 0), at('A1.q2', 1, 0)] },
+          { number: 4, units: [at('K1.aux', 0, 0), at('U1.ctrl', 1, 0), at('H1.device', 2, 0)] }
+        ],
+        unplaced: ['K1.coil']
+      })
+    })
+
+    it('text: the same, after what every harness shows', async () => {
+      const { f, dir } = await onDisk((d) => {
+        d.circuit!.placements = d.circuit!.placements.filter((p) => !p.unit.startsWith('q') && !p.unit.startsWith('i'))
+        d.circuit!.rails = d.circuit!.rails.slice(3)
+        delete d.circuit!.sheets[1].title
+      })
+      expect((await shown(f, '--library', dir)).split('\n').slice(-24)).toEqual([
+        'wires: 33',
+        'cables: CBL1 (EX-CABLE, 4 cores)',
+        'drawing type: PLC schematic',
+        'rails:',
+        '  +24 V  top     XP1, XP2',
+        '  PE     bottom  XPE',
+        '  0 V    bottom  XM1',
+        'sheet 1, Supply:',
+        '  column 0  row 0  A1.supply',
+        '  column 1  row 0  Q1.main',
+        '  column 1  row 1  K1.main',
+        '  column 2  row 0  U1.power',
+        '  column 2  row 1  M1.motor',
+        '  column 4  row 0  CBL1.shield:a',
+        'sheet 2:',
+        '  column 0  row 0  S1.b',
+        '  column 1  row 0  B1.s',
+        'sheet 3, Outputs A1:',
+        '  column 0  row 1  K1.coil',
+        'sheet 4, Other:',
+        '  column 0  row 0  K1.aux',
+        '  column 1  row 0  U1.ctrl',
+        '  column 2  row 0  H1.device',
+        'wired but not placed: A1.i1, A1.i2, A1.q1, A1.q2, XL1, XL2, XL3'
+      ])
+    })
+
+    it('says that there is no layout yet', async () => {
+      const f = join(tmp, 'new.harness.json')
+      await run('new', f, '--type', 'circuit')
+      expect((await shown(f)).split('\n')).toEqual([
+        'note: no parts library folder — pass --library or set HARNESS_LIBRARY; every device counts as one box',
+        '(no bodies)',
+        'wires: 0',
+        'cables: none',
+        'drawing type: PLC schematic',
+        'rails: none',
+        'sheets: none',
+        'wired but not placed: none'
+      ])
+    })
+
+    it('without the library keeps the stored names, and says that units are not known', async () => {
+      const { f, dir } = await onDisk((d) => {
+        d.circuit!.placements = d.circuit!.placements.filter((p) => p.ownerId !== 'conn-S1')
+      })
+      const full = JSON.parse(await shown(f, '--json', '--library', dir))
+      const none = JSON.parse(await shown(f, '--json'))
+      expect(none.circuit.sheets).toEqual(full.circuit.sheets)
+      expect([full.circuit.unplaced, none.circuit.unplaced]).toEqual([['S1.b'], ['S1.device']])
+      expect(full).not.toHaveProperty('notes')
+      expect(none.notes).toEqual([expect.stringMatching(/^no parts library folder .*; every device counts as one box$/)])
+      const gone = JSON.parse(await shown(f, '--json', '--library', join(tmp, 'gone')))
+      expect(gone.notes).toEqual([`parts library folder ${join(tmp, 'gone')} does not exist; every device counts as one box`])
+    })
+
+    it('for a formboard nothing is added, whatever layout the file keeps', async () => {
+      const { f, dir } = await onDisk((d) => void delete d.drawing.type)
+      expect(Object.keys(JSON.parse(await shown(f, '--json', '--library', dir)))).toEqual(['bodies', 'wireCount', 'cables'])
+      expect(await shown(f)).toMatch(/cables: CBL1 \(EX-CABLE, 4 cores\)$/)
+      // It does not even ask for the library.
+      expect(await shown(f, '--library', join(tmp, 'gone'))).toBe(await shown(f, '--library', dir))
+    })
+  })
+
+  it('the help names every operation of a schematic, and its limits', () => {
+    for (const op of ['drawing-type', 'rail', 'circuit-generate', 'circuit-place', 'circuit-unplace', 'circuit-sheet'])
+      expect(USAGE).toContain(`"op":"${op}"`)
+    expect(USAGE).toContain('--type')
+    // The examples are ops the grammar takes.
+    const examples = USAGE.split('\n').flatMap((l) => /^\s+(\{"op":.*?\})(\s|$)/.exec(l)?.[1] ?? [])
+    expect(examples.length).toBeGreaterThanOrEqual(6)
+    expect(parseOps(examples.map((e) => JSON.parse(e)))).toHaveLength(examples.length)
   })
 
   it('check reports what the editor would repair', async () => {

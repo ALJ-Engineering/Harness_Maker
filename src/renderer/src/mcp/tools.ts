@@ -1,17 +1,18 @@
 import type { EntityRef } from '@shared/drc'
 import type { Id, RouteNode, SheetConfig, TitleBlock, Vec2 } from '@shared/model/schema'
 import { PLOTTER_DEFAULT_LENGTH_MM, PLOTTER_MAX_LENGTH_MM, isRollPaper, plotterMinLengthMm } from '@shared/model/schema'
+import { isCircuit } from '@shared/model/circuitLayout'
 import { computeFormboard } from '@shared/model/formboard'
 import { serializeDocument } from '@shared/model/serialize'
 import type { PartImages } from '@shared/print/picture'
 import type { ToolOutcome } from '@shared/mcp'
-import { useHarnessStore } from '../store'
-import { obj, oneOf, parseBatch, parseOps, str, type Check, type FieldSpec } from '../../../cli/ops'
+import { useHarnessStore, type PaneView } from '../store'
+import { obj, oneOf, parseBatch, parseOps, str, text, type Check, type FieldSpec } from '../../../cli/ops'
 import { runOps } from '../../../cli/batch'
 import { checkDocument } from '../../../cli/check'
-import { showDocument } from '../../../cli/show'
+import { ONE_BOX, showDocument } from '../../../cli/show'
 import { repairsOnReload } from '../../../cli/repairs'
-import type { LibraryContext } from '../../../cli/libraryContext'
+import { cannotOpenLibrary, listingError, type LibraryContext } from '../../../cli/libraryContext'
 
 /**
  * The document tools of the in-app MCP server: what an agent can read and do
@@ -28,23 +29,28 @@ import type { LibraryContext } from '../../../cli/libraryContext'
  */
 export interface ToolContext {
   /** The parts library, listed fresh (a part an agent just added must resolve); null when no folder is set. */
-  library: () => Promise<LibraryContext | null>
+  library: () => Promise<ListedLibrary | null>
   /** The part pictures the canvas shows, which `check` must plan around too. */
   images: () => PartImages
   /** Formboard mm where `apply_ops` places new bodies — the focused pane's centre. */
   placeAt: () => Vec2
+  /** The views on screen. */
+  views: () => readonly PaneView[]
   /** Select an element in the shell; false when no visible pane can draw it. */
   select: (ref: EntityRef) => boolean
   /** Write the serialised document to `path`; resolves to the path written. */
   save: (path: string, text: string) => Promise<string>
 }
 
+/** What the app listed of the folder that is set, which need not be there. */
+export type ListedLibrary = LibraryContext & { dirExists: boolean }
+
 const S = () => useHarnessStore.getState()
 const refuse = (...errors: string[]): ToolOutcome => ({ ok: false, errors })
 const done = (result: unknown): ToolOutcome => ({ ok: true, result })
+const NO_LIBRARY = 'no parts library folder is set'
 
 const num: Check = (v) => (typeof v === 'number' && Number.isFinite(v) ? null : 'must be a finite number')
-const text: Check = (v) => (typeof v === 'string' ? null : 'must be a string')
 const list: Check = (v) => (Array.isArray(v) ? null : 'must be an array')
 const lengthOrNull: Check = (v) =>
   v === null || (typeof v === 'number' && Number.isFinite(v) && v > 0) ? null : 'must be a length in mm above 0, or null to clear it'
@@ -99,7 +105,7 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
   try {
     switch (name) {
       case 'get_document':
-        return getDocument()
+        return await getDocument(ctx)
       case 'get_layout':
         return getLayout()
       case 'check':
@@ -121,16 +127,32 @@ export async function runTool(name: string, args: unknown, ctx: ToolContext): Pr
   return refuse(`unknown tool '${name}'`)
 }
 
+/**
+ * The library, or why there is none to use. A folder that is not there lists like
+ * an empty one, but for the error of its `parts/` folder: every device would be a
+ * plain box, and stay one when the shared folder is back.
+ */
+async function openLibrary(ctx: ToolContext): Promise<{ lib: LibraryContext } | { lib: null; why: string }> {
+  const lib = await ctx.library()
+  if (!lib) return { lib: null, why: NO_LIBRARY }
+  if (!lib.dirExists) return { lib: null, why: `parts library folder ${lib.dir} does not exist` }
+  const error = listingError(lib.errors)
+  return error === undefined ? { lib } : { lib: null, why: cannotOpenLibrary(lib.dir, error) }
+}
+
 // ── reads ──────────────────────────────────────────────────────────────────
 
-function getDocument(): ToolOutcome {
+async function getDocument(ctx: ToolContext): Promise<ToolOutcome> {
+  // Only a schematic needs the library, which is listed anew on every call.
+  const opened = isCircuit(S().doc) ? await openLibrary(ctx) : null
   const { doc, filePath, dirty } = S()
   return done({
     filePath,
     dirty,
     sheet: doc.drawing.sheet,
     titleBlock: doc.drawing.titleBlock ?? {},
-    ...showDocument(doc)
+    ...showDocument(doc, opened?.lib?.catalog),
+    ...(opened && !opened.lib ? { notes: [`${opened.why}; ${ONE_BOX}`] } : {})
   })
 }
 
@@ -169,13 +191,13 @@ function getLayout(): ToolOutcome {
 }
 
 async function check(ctx: ToolContext): Promise<ToolOutcome> {
-  const lib = await ctx.library()
+  const opened = await openLibrary(ctx)
   const { doc, loadRepairs, loadMigrations } = S()
   return done({
-    ...checkDocument(doc, lib, ctx.images()),
+    ...checkDocument(doc, opened.lib, ctx.images()),
     repairs: loadRepairs.map((r) => r.message),
     migrated: loadMigrations,
-    notes: lib ? [] : ['no parts library folder is set; incomplete parts were not computed']
+    notes: opened.lib ? [] : [`${opened.why}; incomplete parts were not computed`]
   })
 }
 
@@ -208,8 +230,12 @@ function edit(body: () => string[] | { summary: string[] }): ToolOutcome {
 async function applyOps(raw: unknown, ctx: ToolContext): Promise<ToolOutcome> {
   const ops = parseOps(raw)
   if ('error' in ops) return refuse(ops.error)
-  const lib = await ctx.library()
-  if (!lib) return refuse('no parts library folder is set — the user chooses one in Settings ▸ Parts library folder…')
+  const opened = await openLibrary(ctx)
+  if (!opened.lib)
+    return refuse(
+      opened.why === NO_LIBRARY ? `${NO_LIBRARY} — the user chooses one in Settings ▸ Parts library folder…` : opened.why
+    )
+  const { lib } = opened
   const placeAt = ctx.placeAt()
   return edit(() => {
     const run = runOps(ops, lib, { placeAt })
@@ -347,8 +373,13 @@ function select(ref: string, ctx: ToolContext): ToolOutcome {
   ]
   if (hits.length === 0) return refuse(`nothing named '${ref}' (a designator, cable name, or a segment / branch point / wire id)`)
   if (hits.length > 1) return refuse(`'${ref}' names ${hits.length} elements; cannot tell which one is meant`)
-  if (!ctx.select(hits[0])) return refuse(`${ref} is not drawn in the visible view(s) — a segment or branch point shows on the formboard, a wire in the schematic`)
-  return done({ selected: ref, kind: hits[0].kind })
+  if (ctx.select(hits[0])) return done({ selected: ref, kind: hits[0].kind })
+  if (ctx.views().includes('circuit'))
+    return refuse(
+      `${ref} cannot be selected: the PLC schematic view has nothing to select. The Schematic view has the bodies and wires, ` +
+        'the Formboard view the bodies, segments and branch points.'
+    )
+  return refuse(`${ref} is not drawn in the visible view(s) — a segment or branch point shows on the formboard, a wire in the schematic`)
 }
 
 async function save(ctx: ToolContext): Promise<ToolOutcome> {

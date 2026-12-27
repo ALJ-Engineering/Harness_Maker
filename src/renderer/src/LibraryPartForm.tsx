@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { FreeTerminalKind, GaugeUnit, SpliceKind } from '@shared/model/schema'
-import { newLibraryPart, type LibraryCableCore, type LibraryCavity, type LibraryPart, type PartKind } from '@shared/parts/librarySchema'
+import { lostUnitsText, recordOf, rowsOf, type CavityRow, type RecordDraft } from '@shared/parts/cavityEdits'
+import { newLibraryPart, type LibraryCableCore, type LibraryPart, type PartKind } from '@shared/parts/librarySchema'
 import { PART_KINDS } from '@shared/parts/librarySchema'
 import { faceImageKey, sanitisePartNumber } from '@shared/parts/images'
 import { Field, NumberEdit, SelectEdit, TextEdit } from './panel/fields'
@@ -50,14 +51,14 @@ const GAUGE_UNIT_OPTS: { value: GaugeUnit; label: string }[] = [
  * The cavity template table for a connector library record. `LibraryCavity`
  * carries no id (unlike a document `Cavity`), so rows are addressed by index —
  * fine here since the only reordering operation is append/remove, never a
- * drag-sort.
+ * drag-sort. Each row remembers the position it had in the library, for the save.
  */
 function CavityTemplateTable({
   cavities,
   onChange
 }: {
-  cavities: LibraryCavity[]
-  onChange: (next: LibraryCavity[]) => void
+  cavities: CavityRow[]
+  onChange: (next: CavityRow[]) => void
 }): React.JSX.Element {
   const addCavity = (): void => {
     const used = new Set(cavities.map((c) => c.position))
@@ -76,14 +77,14 @@ function CavityTemplateTable({
       const v = Number(c.position)
       if (Number.isFinite(v) && v > maxNum) maxNum = v
     }
-    const added: LibraryCavity[] = []
+    const added: CavityRow[] = []
     for (let i = 1; i <= n; i++) added.push({ position: String(maxNum + i) })
     onChange([...cavities, ...added])
   }
 
-  const update = (i: number, patch: Partial<LibraryCavity>): void => {
+  const update = (i: number, patch: Partial<CavityRow>): void => {
     const next = cavities.slice()
-    const merged: LibraryCavity = { ...next[i], ...patch }
+    const merged: CavityRow = { ...next[i], ...patch }
     if (merged.defaultPin === '') delete merged.defaultPin
     if (merged.defaultSeal === '') delete merged.defaultSeal
     next[i] = merged
@@ -183,7 +184,9 @@ function CoresTable({ cores }: { cores: LibraryCableCore[] }): React.JSX.Element
  * The library record editor — the one place a `LibraryPart` is authored.
  * Holds the whole record as a single draft; only `Save` writes it back
  * (via `onSave`, which is `library.write` wrapped by `LibraryDialog` with the
- * duplicate/empty-part-number checks). `Cancel` discards every edit.
+ * duplicate/empty-part-number checks). `Cancel` discards every edit. The
+ * symbols of a PLC schematic are not edited here, but they follow the cavities
+ * (`recordOf`), and the form says before the save which of them it takes out.
  *
  * NB: the design brief for this step also lists an "MPN" field alongside
  * description/manufacturer/datasheet URL, but `LibraryPart` (the schema that
@@ -206,7 +209,7 @@ export function LibraryPartForm({
   onSave: (p: LibraryPart) => Promise<string | null>
   onCancel: () => void
 }): React.JSX.Element {
-  const [draft, setDraft] = useState<LibraryPart>(part)
+  const [draft, setDraft] = useState<RecordDraft>(() => rowsOf(part))
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
@@ -220,11 +223,13 @@ export function LibraryPartForm({
     setError(null)
   }
 
+  const { part: record, lost } = recordOf(draft, part)
+  const symbols = lostUnitsText(lost)
+
   const handleSave = async (): Promise<void> => {
     setError(null)
     setSaving(true)
-    const toSave: LibraryPart = { ...draft, partNumber: draft.partNumber.trim() }
-    const err = await onSave(toSave)
+    const err = await onSave({ ...record, partNumber: record.partNumber.trim() })
     setSaving(false)
     if (err) setError(err)
   }
@@ -502,6 +507,7 @@ export function LibraryPartForm({
         </span>
       </Field>
 
+      {symbols && <p className="pf-warning">{symbols}</p>}
       {error && <p className="pf-error">{error}</p>}
       <div className="modal__actions">
         <button onClick={onCancel} disabled={saving}>

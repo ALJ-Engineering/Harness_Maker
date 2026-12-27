@@ -2,6 +2,8 @@ import { existsSync } from 'fs'
 import type { ToolOutcome } from '../../shared/mcp'
 import { obj, str, type Check, type FieldSpec, type OpName } from '../../cli/ops'
 import { libraryPutText, librarySearch, libraryShow } from '../../cli/library'
+import { openLibrary } from '../../cli/session'
+import { CELL_COLUMNS, CELL_ROWS } from '../../shared/model/circuitLayout'
 
 /**
  * The in-app MCP server's tool table: what `tools/list` answers, where each tool
@@ -27,6 +29,7 @@ export const INSTRUCTIONS = `You are editing the wire-harness drawing that is OP
 
 - Start with get_document; get_layout for the formboard geometry; check for design-rule findings, the wiring table and connector pinouts.
 - Connectivity goes through apply_ops (the same op grammar as the \`harness apply\` CLI), formboard geometry through edit_layout, sheet and title block through set_drawing.
+- A project is drawn as a formboard or as a PLC schematic (circuit sheets); get_document has a \`circuit\` part when it is a schematic. There, devices are connectors, potentials are splices, and the layout is made with apply_ops too: wire everything, then drawing-type, rail, circuit-generate, and check. Nothing of the formboard is printed for it.
 - Every edit call is ONE undo step for the user and all or nothing: if any op is refused, nothing changes and the errors say why.
 - Every part must be a complete parts-library record: find one with library_search / library_show. Only add records (library_put) the user asked for or confirmed — the library is shared.
 - Lengths and positions are millimetres.
@@ -40,6 +43,7 @@ const object = (properties: Record<string, object>, required: string[] = []) =>
 
 const wireRef = object({ from: string, to: string }, ['from', 'to'])
 const fraction = { type: 'number', minimum: 0, maximum: 1 }
+const sheetNumber = { type: 'integer', minimum: 1 }
 
 /** The `apply_ops` grammar as JSON Schema — `src/cli/ops.ts` `SPECS`, op by op. */
 export const OP_SCHEMAS: Record<OpName, ReturnType<typeof object>> = {
@@ -80,7 +84,21 @@ export const OP_SCHEMAS: Record<OpName, ReturnType<typeof object>> = {
     },
     ['wires']
   ),
-  untwist: object({ wires: { type: 'array', minItems: 1, items: wireRef } }, ['wires'])
+  untwist: object({ wires: { type: 'array', minItems: 1, items: wireRef } }, ['wires']),
+  'drawing-type': object({ type: { enum: ['formboard', 'circuit'] } }, ['type']),
+  rail: object({ name: string, side: { enum: ['top', 'bottom'] }, splices: { type: 'array', items: string } }, ['name', 'splices']),
+  'circuit-generate': object({}),
+  'circuit-place': object(
+    {
+      unit: string,
+      sheet: sheetNumber,
+      column: { type: 'integer', minimum: 0, maximum: CELL_COLUMNS - 1 },
+      row: { type: 'integer', minimum: 0, maximum: CELL_ROWS - 1 }
+    },
+    ['unit', 'sheet', 'column', 'row']
+  ),
+  'circuit-unplace': object({ unit: string, all: { enum: [true] } }),
+  'circuit-sheet': object({ sheet: sheetNumber, title: text, moveTo: sheetNumber, remove: { enum: [true] } }, ['sheet'])
 }
 
 /** The `edit_layout` grammar — `LAYOUT_SPECS` in the renderer's tools. */
@@ -118,7 +136,9 @@ export const TOOLS: ToolDef[] = [
     annotations: READ,
     description:
       'The open document: its file path (null if never saved), whether it has unsaved changes, the drawing sheet and title block, ' +
-      'every body (connector / terminal / splice) by designator with its part number, the wire count, and the cables.',
+      'every body (connector / terminal / splice) by designator with its part number, the wire count, and the cables. ' +
+      'A PLC schematic also has `circuit`: its rails {name, side, splices}, its sheets {number, title?, units: [{unit, column, ' +
+      'row}]}, and `unplaced`, the units that have wires but no place. apply_ops takes the unit names as they stand there.',
     inputSchema: object({})
   },
   {
@@ -129,7 +149,8 @@ export const TOOLS: ToolDef[] = [
       'The formboard — the 1:1 manufacturing drawing — in mm: body positions by designator, branch points {id, x, y}, and every ' +
       'segment (limb) {id, from, to, wires, lengthMm, drawnLengthMm, specifiedLengthMm, broken}. `from`/`to` are a designator ' +
       'or a branch point id. lengthMm is what the cut list uses (the typed length if set, else the drawn one); broken means the ' +
-      'typed length no longer matches the drawing. edit_layout names nodes and segments by these ids.',
+      'typed length no longer matches the drawing. edit_layout names nodes and segments by these ids. A PLC schematic does ' +
+      'not print its formboard, and its wire list has only typed lengths, never drawn ones; its layout is in get_document.',
     inputSchema: object({})
   },
   {
@@ -138,7 +159,8 @@ export const TOOLS: ToolDef[] = [
     annotations: READ,
     description:
       'Design-rule findings (the same as the app\'s DRC panel), the wiring table, connector pinouts and the part numbers that ' +
-      'are not complete library records — the same result as `harness check`, for the open document.',
+      'are not complete library records — the same result as `harness check`, for the open document. For a PLC schematic the ' +
+      'findings also cover its sheets (rules circuit-…): units without a place or a symbol, rails, potentials.',
     inputSchema: object({})
   },
   {
@@ -158,7 +180,16 @@ Ends are named by designator: "X1:7" (cavity 7 of connector X1), "SP1" / "T1" (a
 - unwire {from, to}
 - remove {ref: a designator or a cable name} — a body takes its wires with it
 - twist {wires: [{from, to}, …] (2+ plain wires), layLengthMm?, startFraction?, endFraction?} — over the wires' shared routed run (empty until they are routed); cable cores are twisted by their cable record
-- untwist {wires: [{from, to}, …]} — removes the one twist holding all of them`,
+- untwist {wires: [{from, to}, …]} — removes the one twist holding all of them
+
+A PLC schematic is laid out with the ops below, usually in this order. A unit is "K1.coil", or "K1" for the whole device; a splice or free terminal is its designator; a cable shield is "CBL1.shield:a". get_document lists them. The units of a device come from the circuit block of its library record; without one it is one box, "K1.device". A sheet has columns 0–${CELL_COLUMNS - 1} and rows 0–${CELL_ROWS - 1}.
+
+- drawing-type {type: formboard|circuit} — what the project is shown and printed as; the other layout is kept
+- rail {name, splices: ["XP1", …], side?: top|bottom (a new rail is top)} — a potential drawn as a line along the sheet, made of splices; sets the whole rail, and [] removes it
+- circuit-generate {} — places every wired unit that has no place, in free columns of the sheet it belongs on or on a new one; moves nothing, and says what is too big and what is drawn as a plain box
+- circuit-place {unit, sheet, column, row} — places or moves one unit; a sheet one past the last is added
+- circuit-unplace {unit} or {all: true} — takes a unit, a whole device, or everything and the sheets, off the layout; connectivity stays
+- circuit-sheet {sheet, title? ("" clears it), moveTo?, remove?: true (an empty sheet)}`,
     inputSchema: object({ ops: batchOf(OP_SCHEMAS) }, ['ops'])
   },
   {
@@ -180,7 +211,8 @@ Ends are named by designator: "X1:7" (cavity 7 of connector X1), "SP1" / "T1" (a
     description:
       'Set the drawing sheet (paper A4–A0, or a plotter roll with lengthMm: Plotter = 914 mm wide, Plotter297 = 297 mm wide; ' +
       'portrait or landscape) and/or merge fields into ' +
-      'the title block. Approvals ({name, date}) are replaced whole. One undo step.',
+      'the title block. Approvals ({name, date}) are replaced whole. One undo step. Whether the project is a formboard or a ' +
+      'PLC schematic is set with the apply_ops op drawing-type.',
     inputSchema: object({
       sheet: object(
         { paper: { enum: ['A4', 'A3', 'A2', 'A1', 'A0', 'Plotter', 'Plotter297'] }, orientation: { enum: ['portrait', 'landscape'] }, lengthMm: num },
@@ -206,7 +238,7 @@ Ends are named by designator: "X1:7" (cavity 7 of connector X1), "SP1" / "T1" (a
     description:
       'Select an element in the editor so the user can see what you mean: a designator, a cable name, or a segment / branch ' +
       'point / wire id. Does not pan or zoom; refused when no visible view draws it (segments and branch points are on the ' +
-      'formboard, wires in the schematic).',
+      'formboard, wires in the schematic; the PLC schematic view has nothing to select).',
     inputSchema: object({ ref: string }, ['ref'])
   },
   {
@@ -243,7 +275,10 @@ Ends are named by designator: "X1:7" (cavity 7 of connector X1), "SP1" / "T1" (a
     description:
       'Add or replace a parts-library record, as `harness library put` does. `record` is the record JSON (library_show an ' +
       'existing part of the same kind for the shape): partNumber, kind, description, manufacturer, datasheetUrl, plus the ' +
-      'kind\'s own block (connector.cavities, wire.gauge, cable.cores…). `datasheet` is a PDF URL (downloaded) or local path. ' +
+      'kind\'s own block (connector.cavities, wire.gauge, cable.cores…). It replaces the whole record: to change one, start ' +
+      'from its library_show output, or what you leave out is lost, such as connector.circuit, which gives the device its ' +
+      'symbols in a PLC schematic. `notInUnit` in the result lists the terminals that its units leave out: they are drawn ' +
+      'as a box. `datasheet` is a PDF URL (downloaded) or local path. ' +
       '`picture` is the part\'s photo, a PNG or JPEG of at most 5 MB, as a URL or local path; it replaces any picture the ' +
       'part had. Other formats (WebP, GIF…) are refused: convert them first. A picture is optional; to give an existing ' +
       'part one, put its library_show record again with `picture`. ' +
@@ -270,6 +305,11 @@ export async function runLibraryTool(name: string, args: unknown, dir: string | 
   if (bad) return refuse(`arguments: ${bad}`)
   if (!dir) return refuse('no parts library folder is set — the user chooses one in Settings ▸ Parts library folder…')
   if (!existsSync(dir)) return refuse(`parts library folder ${dir} does not exist`)
+  try {
+    await openLibrary(dir)
+  } catch (e) {
+    return refuse((e as Error).message)
+  }
   const a = args as Record<string, unknown>
   try {
     if (name === 'library_search') return { ok: true, result: await librarySearch(dir, a.text as string) }
@@ -284,7 +324,9 @@ export async function runLibraryTool(name: string, args: unknown, dir: string | 
       datasheet: a.datasheet as string | undefined,
       picture: a.picture as string | undefined
     })
-    return r.ok ? { ok: true, result: { partNumber: r.partNumber, created: r.created } } : refuse(...r.problems)
+    if (!r.ok) return refuse(...r.problems)
+    const { partNumber, created, notInUnit } = r
+    return { ok: true, result: { partNumber, created, ...(notInUnit && { notInUnit }) } }
   } catch (e) {
     return refuse(`internal error: ${(e as Error).message}`)
   }

@@ -2,10 +2,14 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
-import { buildDrawingSet, pictureInfoLine, warningsCentre } from './drawingSet'
+import { circuitFixture, generatedFixture } from '../circuit/fixture'
+import { circuitEmptyReason, layoutCircuit } from '../circuit/layout'
+import { buildCircuitPages, circuitPageCount } from '../circuit/pages'
+import { buildDrawingSet, circuitSetPageCount, missingSymbolsLine, pictureInfoLine, warningsCentre } from './drawingSet'
 import { pageSetToHtml } from './html'
 import { demoDocument } from '../model/document'
-import type { HarnessDocument } from '../model/schema'
+import type { DrawingType, HarnessDocument } from '../model/schema'
+import type { LibraryCatalog } from '../parts/catalog'
 import { planBoard } from './board'
 import { sheetMm } from './sheet'
 
@@ -110,13 +114,158 @@ describe('part pictures in the set', () => {
   })
 })
 
+describe('buildDrawingSet for a PLC schematic', () => {
+  const A4 = sheetMm({ paper: 'A4', orientation: 'landscape' })
+  const build = (doc: HarnessDocument, catalog?: LibraryCatalog) => buildDrawingSet(doc, A4, {}, {}, catalog)
+
+  it('part 0 = the A3 sheets, part 1 = the A4 documents, numbered on', () => {
+    const { doc, catalog } = generatedFixture()
+    const set = build(doc, catalog)
+    const [sheets, documents] = set.parts
+    expect(set.parts).toHaveLength(2)
+    expect(sheets.sheet).toEqual({ wMm: 420, hMm: 297 })
+    expect(sheets.pages.map((p) => p.section)).toEqual(Array(4).fill('PLC schematic'))
+    for (const p of sheets.pages) expect(p.svg).toContain('width="420mm" height="297mm" viewBox="0 0 420 297"')
+    expect(documents.sheet).toEqual({ wMm: 297, hMm: 210 })
+    expect([...new Set(documents.pages.map((p) => p.section))]).toEqual(['Bill of Materials', 'Wiring Table', 'Cutlist'])
+
+    expect(set.pageCount).toBe(4 + documents.pages.length)
+    sheets.pages.forEach((p, i) => expect(p.svg).toContain(`>sheet ${i + 1} of ${set.pageCount}<`))
+    documents.pages.forEach((p, i) => expect(p.svg).toContain(`Page ${i + 5} of ${set.pageCount}`))
+  })
+
+  it('has nothing to say about a finished schematic', () => {
+    const { doc, catalog } = generatedFixture()
+    expect(build(doc, catalog)).toMatchObject({
+      type: 'circuit',
+      drawingPages: 4,
+      warnings: [],
+      overlaps: [],
+      bodiesWithoutPicture: [],
+      notDrawn: [],
+      missingSymbols: [],
+      empty: null
+    })
+  })
+
+  it('draws with the symbols of the catalog, and hands out the layout it drew', () => {
+    const { doc, catalog } = generatedFixture()
+    const set = build(doc, catalog)
+    const layout = layoutCircuit(doc, catalog)
+    expect(set.parts[0].pages).toEqual(buildCircuitPages(doc, layout, {}, set.pageCount))
+    expect(set.circuit!.sheets).toEqual(layout.sheets)
+    expect(build(doc).parts[0].pages).not.toEqual(set.parts[0].pages)
+  })
+
+  it('draws a layout that was already computed, and does not compute another', () => {
+    const { doc, catalog } = generatedFixture()
+    const layout = layoutCircuit(doc, catalog)
+    const set = buildDrawingSet({ doc, layout }, A4, {})
+    expect(set.circuit).toBe(layout)
+    expect(set.parts).toEqual(build(doc, catalog).parts)
+    // Only as a pair, so that it cannot be that of another document.
+    // @ts-expect-error there is no argument for a layout alone
+    expect(buildDrawingSet(doc, A4, {}, {}, catalog, layout).circuit).not.toBe(layout)
+  })
+
+  it('takes a file that has a field called layout for the document it is', () => {
+    const sheet = sheetMm({ paper: 'A3', orientation: 'landscape' })
+    for (const doc of [demoDocument(), generatedFixture().doc]) {
+      const withField = { ...doc, layout: {} } as HarnessDocument
+      expect(buildDrawingSet(withField, sheet, {}).pageCount).toBe(buildDrawingSet(doc, sheet, {}).pageCount)
+    }
+  })
+
+  it('has as many pages as counted beforehand', () => {
+    const { doc, catalog } = generatedFixture()
+    expect(circuitSetPageCount(doc, layoutCircuit(doc, catalog), {})).toBe(build(doc, catalog).pageCount)
+    doc.circuit!.placements = doc.circuit!.placements.filter((p) => p.unit !== 'coil')
+    expect(circuitSetPageCount(doc, layoutCircuit(doc, catalog), {})).toBe(build(doc, catalog).pageCount)
+  })
+
+  it('ignores the sheet of the formboard and the part pictures', () => {
+    const { doc, catalog } = generatedFixture()
+    doc.drawing.sheet = { paper: 'Plotter297', orientation: 'landscape', lengthMm: 1000 }
+    const images = { 'EX-LAMP': { href: 'data:image/png;base64,AAAA', pxW: 4, pxH: 3 } }
+    const { circuit: _, ...set } = buildDrawingSet(doc, sheetMm(doc.drawing.sheet), {}, images, catalog)
+    expect(build(doc, catalog)).toMatchObject(set)
+  })
+
+  it('names the wires that are not drawn with the reason, and prints them on a page of their own', () => {
+    const { doc, catalog } = generatedFixture()
+    doc.circuit!.placements = doc.circuit!.placements.filter((p) => p.unit !== 'coil')
+    const set = build(doc, catalog)
+    expect(set.notDrawn).toEqual([
+      'W21 A1:Q1 – K1:A1 (K1.coil has no place on a sheet)',
+      'W22 K1:A2 – XM1 (K1.coil has no place on a sheet)'
+    ])
+    expect(set.drawingPages).toBe(5)
+    expect(set.parts[0].pages.map((p) => p.section)).toEqual([...Array<string>(4).fill('PLC schematic'), 'Not drawn'])
+    expect(set.parts[1].pages[0].svg).toContain(`Page 6 of ${set.pageCount}`)
+    // The other findings are its warnings; those about the wires would say the same again.
+    expect(set.warnings).toEqual(['K1.coil has wires, but no place on a sheet'])
+  })
+
+  it('names each part without a record once, and warns of what its boxes run into', () => {
+    const { doc, catalog } = generatedFixture()
+    doc.connectors.push({ ...structuredClone(doc.connectors[7]), id: 'conn-H2', designator: 'H2', cavities: [] })
+    const set = build(doc)
+    expect(set.missingSymbols).toEqual([
+      'EX-BREAKER',
+      'EX-CONTACTOR',
+      'EX-INVERTER',
+      'EX-MOTOR',
+      'EX-PLC',
+      'EX-BUTTON',
+      'EX-SENSOR',
+      'EX-LAMP'
+    ])
+    expect(set.warnings).toContain('Sheet 1: A1.device and Q1.device overlap.')
+    expect(set.warnings.filter((w) => w.includes('is not drawn'))).toEqual([])
+    expect(set.notDrawn.length).toBeGreaterThan(0)
+    expect(build(doc, catalog).missingSymbols).toEqual([])
+  })
+
+  it('has no page to draw before there is a layout, and says why', () => {
+    const { doc, catalog } = circuitFixture()
+    const set = build(doc, catalog)
+    expect(set.empty).toBe(circuitEmptyReason(doc))
+    expect(set.empty).toContain('Press Generate')
+    expect(set.parts[0].pages).toEqual([])
+    expect(set.drawingPages).toBe(0)
+    expect(set.pageCount).toBe(set.parts[1].pages.length)
+    expect(set.parts[1].pages[0].svg).toContain(`Page 1 of ${set.pageCount}`)
+  })
+
+  it('draws the same file as a formboard, whether it has a schematic or not', () => {
+    const { doc, catalog } = generatedFixture()
+    const html = (type: DrawingType | undefined, circuit: boolean): string[] => {
+      const d = structuredClone(doc)
+      if (type) d.drawing.type = type
+      else delete d.drawing.type
+      if (!circuit) delete d.circuit
+      const set = build(d, catalog)
+      expect(set).toMatchObject({ type: 'formboard', drawingPages: 1, notDrawn: [], missingSymbols: [], empty: null })
+      expect(set.parts[0].pages.map((p) => p.section)).toEqual(['Drawing'])
+      expect(set.parts[0].sheet).toEqual(A4)
+      expect(set.parts[1].pages[0].svg).toContain(`Page 2 of ${set.pageCount}`)
+      expect('circuit' in set).toBe(false)
+      return set.parts.map((p) => pageSetToHtml(p, 'T'))
+    }
+    const plain = html(undefined, false)
+    expect(html(undefined, true)).toEqual(plain)
+    expect(html('formboard', true)).toEqual(plain)
+  })
+})
+
 /**
  * THE PRINT PATH MUST NOT CONTAIN A CSS THEME TOKEN.
  *
  * The renderer is themed with a custom-property layer (`index.css`:
  * `--ink`, `--panel-bg`, …). The printed sheet is white paper and the PDF is a
- * manufacturing drawing, so `src/shared/print/` and `src/shared/export/` are
- * deliberately outside that layer and must emit literal colours only.
+ * manufacturing drawing, so `src/shared/print/`, `src/shared/export/` and
+ * `src/shared/circuit/` are deliberately outside that layer and must emit
+ * literal colours only.
  *
  * This is a guard, not a style preference, because a leak is SILENT. The hidden
  * print window (`src/main/pdf.ts`) defines no custom properties at all, so an
@@ -131,7 +280,7 @@ describe('part pictures in the set', () => {
  * Nothing else notices either case: with both sabotages in place
  * `scripts/check-pdf-scale.mjs` still measured the 100 mm bar at 1181.000 px and
  * every other test in `src/shared/print/` still passed. The scale check measures
- * geometry; a colour is invisible to it. These two tests are the only thing
+ * geometry; a colour is invisible to it. These three tests are the only thing
  * standing between a theme token and a manufacturing drawing with a missing
  * line, so they are deliberately blunt — do not weaken them, and do not write
  * `var(--` in a PRODUCTION file in these folders, not even inside a comment.
@@ -188,13 +337,26 @@ describe('no theme token reaches the print path', () => {
     }
   })
 
-  it('no source file under print/ or export/ mentions a var(--token)', () => {
+  it('no page of the PLC schematic contains a var(--token)', () => {
+    // Without the coil the set also has a page of wires that are not drawn.
+    const { doc: circuit, catalog } = generatedFixture()
+    circuit.circuit!.placements = circuit.circuit!.placements.filter((p) => p.unit !== 'coil')
+    const result = layoutCircuit(circuit, catalog)
+    const pages = buildCircuitPages(circuit, result, { logoDataUri: 'data:image/png;base64,AAAA' }, circuitPageCount(result))
+    expect(pages.map((p) => p.section)).toEqual([...Array<string>(4).fill('PLC schematic'), 'Not drawn'])
+
+    for (const page of pages) expect(page.svg, `${page.id} emits a var()`).not.toContain('var(')
+    const html = pageSetToHtml({ sheet: sheetMm({ paper: 'A3', orientation: 'landscape' }), pages }, 'guard')
+    expect(html, 'the print HTML of the schematic emits a var()').not.toContain('var(')
+  })
+
+  it('no source file under print/, export/ or circuit/ mentions a var(--token)', () => {
     // The rendered check above can only cover what this fixture draws, and the
     // demo document has no sleeving, twists, labels, branch points or bundles —
     // so several drawing-group colour sites are never reached by it. A source
     // scan covers every branch, including the ones no fixture executes.
     const printDir = dirname(fileURLToPath(import.meta.url))
-    const roots = [printDir, join(printDir, '..', 'export')]
+    const roots = [printDir, join(printDir, '..', 'export'), join(printDir, '..', 'circuit')]
     const files: string[] = []
     const walk = (dir: string): void => {
       for (const name of readdirSync(dir)) {
@@ -208,20 +370,22 @@ describe('no theme token reaches the print path', () => {
     for (const r of roots) walk(r)
 
     // Guard the scan itself: a walk that found nothing — a renamed folder, a
-    // broken recursion — would pass the real assertion silently. 16 production
-    // files today (12 under print/, 4 under export/); the floor is loose enough
-    // to survive a deletion and tight enough to catch a walk that found one
-    // folder or none. The named files are the two biggest colour emitters.
-    expect(files.length).toBeGreaterThanOrEqual(14)
+    // broken recursion — would pass the real assertion silently. 39 production
+    // files today (17 under print/, 3 under export/, 19 under circuit/); the
+    // floor is loose enough to survive a deletion and tight enough to catch a walk
+    // that missed a folder. The named files are the biggest colour emitters.
+    expect(files.length).toBeGreaterThanOrEqual(37)
     expect(files.some((f) => f.endsWith('titleBlock.ts'))).toBe(true)
-    expect(files.some((f) => f.endsWith('tables.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith(join('print', 'tables.ts')))).toBe(true)
     expect(files.some((f) => f.endsWith('svg.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith(join('circuit', 'pages.ts')))).toBe(true)
+    expect(files.some((f) => f.endsWith(join('symbols', 'art.ts')))).toBe(true)
 
     // `var(` rather than `var(--`, for the same whitespace reason as above —
     // and these folders contain no `var(` of any kind today, so it costs
     // nothing to be blunt.
     const offenders = files.filter((f) => readFileSync(f, 'utf8').includes('var('))
-    expect(offenders, 'these print/export sources reference a CSS theme token').toEqual([])
+    expect(offenders, 'these print/export/circuit sources reference a CSS theme token').toEqual([])
   })
 })
 
@@ -233,6 +397,13 @@ describe('pictureInfoLine', () => {
   it('counts the bodies without one, singular and plural', () => {
     expect(pictureInfoLine(1)).toBe('1 body has no picture')
     expect(pictureInfoLine(4)).toBe('4 bodies have no picture')
+  })
+})
+
+describe('missingSymbolsLine', () => {
+  it('names the parts, and says nothing without any', () => {
+    expect(missingSymbolsLine([])).toBeUndefined()
+    expect(missingSymbolsLine(['EX-LAMP', 'EX-PLC'])).toBe('No symbol for: EX-LAMP, EX-PLC')
   })
 })
 

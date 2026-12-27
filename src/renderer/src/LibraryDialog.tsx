@@ -35,12 +35,15 @@ export function LibraryDialog({
   library,
   parts,
   onClose,
+  canPlace,
   onPlace
 }: {
   state: Exclude<LibraryDlgState, null>
   library: PartsLibrary
   parts: PartImageLibrary
   onClose: () => void
+  /** A canvas to place on is on screen; there is none while only a PLC schematic is shown. */
+  canPlace: boolean
   onPlace: (part: LibraryPart, count: number) => void
 }): React.JSX.Element {
   const [view, setView] = useState<View>(
@@ -173,6 +176,7 @@ export function LibraryDialog({
                     onEdit={() => startEdit(selected, false)}
                     onDuplicate={() => startEdit({ ...selected, partNumber: '' }, true)}
                     onDelete={() => handleDelete(selected)}
+                    canPlace={canPlace}
                     onPlace={(count) => onPlace(selected, count)}
                   />
                 ) : (
@@ -213,6 +217,7 @@ function LibraryPartDetail({
   onEdit,
   onDuplicate,
   onDelete,
+  canPlace,
   onPlace
 }: {
   part: LibraryPart
@@ -221,13 +226,14 @@ function LibraryPartDetail({
   onEdit: () => void
   onDuplicate: () => void
   onDelete: () => void
+  canPlace: boolean
   onPlace: (count: number) => void
 }): React.JSX.Element {
   const [count, setCount] = useState('1')
   // Whole numbers 1–50; anything else places one.
   const n = Math.min(50, Math.max(1, Math.floor(Number(count)) || 1))
   const image = parts.byStem[sanitisePartNumber(part.partNumber)]
-  const canPlace = part.kind === 'connector' || part.kind === 'terminal' || part.kind === 'splice'
+  const placeable = part.kind === 'connector' || part.kind === 'terminal' || part.kind === 'splice'
 
   return (
     <div className="libdlg__detail-body">
@@ -294,7 +300,7 @@ function LibraryPartDetail({
         >
           Open datasheet
         </button>
-        {canPlace && (
+        {placeable && (
           <>
             <label className="libdlg__qty">
               Qty
@@ -307,7 +313,12 @@ function LibraryPartDetail({
                 onChange={(e) => setCount(e.target.value)}
               />
             </label>
-            <button className="libdlg__place" onClick={() => onPlace(n)}>
+            <button
+              className="libdlg__place"
+              disabled={!canPlace}
+              title={canPlace ? undefined : 'Show the Schematic or the Formboard view first'}
+              onClick={() => onPlace(n)}
+            >
               Place on board
             </button>
           </>

@@ -43,8 +43,10 @@ export function defaultStubCatalog(): StubCatalog {
 
 /** The real catalog: the in-memory listing of the parts library folder. */
 export class LibraryCatalog implements PartCatalog {
+  readonly parts: readonly LibraryPart[]
   private byPn: Map<string, LibraryPart>
   constructor(parts: readonly LibraryPart[]) {
+    this.parts = parts
     this.byPn = new Map(parts.map((p) => [p.partNumber, p]))
   }
   part(partNumber: string): LibraryPart | undefined {

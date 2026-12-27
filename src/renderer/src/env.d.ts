@@ -51,6 +51,8 @@ interface LibraryListingDto {
   parts: import('@shared/parts/librarySchema').LibraryPart[]
   datasheets: string[]
   errors: { file: string; error: string }[]
+  /** False when the folder that is set is not there (a shared folder that is not mounted). */
+  dirExists: boolean
 }
 
 interface PreloadApi {

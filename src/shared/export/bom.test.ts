@@ -10,7 +10,7 @@ import {
   computeMarkerList,
   bomItemsForParts
 } from './bom'
-import { emptyDocument } from '../model/document'
+import { demoDocument, emptyDocument } from '../model/document'
 import type { HarnessDocument, Sleeving } from '../model/schema'
 
 /** A small harness exercising every part-bearing field. */
@@ -743,5 +743,18 @@ describe('typed segment length in the BOM', () => {
     const bom = computeBom(d)
     expect(bom.find((l) => l.category === 'sleeving')!.lengthMm).toBe(120)
     expect(bom.find((l) => l.category === 'loom tape')!.lengthMm).toBe(120)
+  })
+})
+
+describe('a circuit project in the BOM', () => {
+  it('ignores the drawn wire lengths, and marks a partly typed sum', () => {
+    const d = demoDocument()
+    d.wires.forEach((w) => (w.spec = { partNumber: 'EX-WIRE' }))
+    const wire = (): ReturnType<typeof computeBom>[number] => computeBom(d).find((l) => l.category === 'wire')!
+    expect(wire().lengthMm).toBeGreaterThan(0)
+    d.drawing.type = 'circuit'
+    expect(wire().lengthMm).toBeNull()
+    d.wires.find((w) => w.cableId == null)!.specifiedLengthMm = 200
+    expect(wire()).toMatchObject({ lengthMm: 200, partialLength: true })
   })
 })

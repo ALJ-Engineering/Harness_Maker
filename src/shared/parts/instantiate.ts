@@ -55,8 +55,11 @@ function base(kind: LibraryPart['kind'], ref: PartRef): LibraryPart {
   return p
 }
 
-/** The library record a connector in a document implies; null if it has no housing PN. */
-export function partFromConnector(conn: Connector): LibraryPart | null {
+/**
+ * The library record a connector in a document implies; null if it has no housing PN.
+ * `existing` is the record it would overwrite: what a harness does not hold is kept from it.
+ */
+export function partFromConnector(conn: Connector, existing?: LibraryPart): LibraryPart | null {
   if (!conn.housing?.partNumber) return null
   const p = base('connector', conn.housing)
   const cavities: LibraryCavity[] = sortedCavities(conn).map((c) => {
@@ -66,6 +69,13 @@ export function partFromConnector(conn: Connector): LibraryPart | null {
     return lc
   })
   p.connector = conn.gender ? { gender: conn.gender, cavities } : { cavities }
+  if (existing?.datasheetUrl) p.datasheetUrl = existing.datasheetUrl
+  if (existing?.notes) p.notes = existing.notes
+  if (existing?.picture) p.picture = existing.picture
+  const { matesWith, faceView, circuit } = existing?.connector ?? {}
+  if (matesWith) p.connector.matesWith = matesWith
+  if (faceView) p.connector.faceView = faceView
+  if (circuit) p.connector.circuit = circuit
   return p
 }
 

@@ -61,6 +61,13 @@ describe('docStats', () => {
     expect(docStats(doc).sheetLabel).toBe('Plotter 297×1200 L')
   })
 
+  it("gives a PLC schematic its own sheet size, not the formboard's", () => {
+    const doc = demoDocument()
+    doc.drawing.type = 'circuit'
+    doc.drawing.sheet = { paper: 'A0', orientation: 'portrait' }
+    expect(docStats(doc).sheetLabel).toBe('A3 L')
+  })
+
   /**
    * The chip reads "N wires · X mm", and the two numbers come from different
    * places: `wires` counts `doc.wires`, the length sums `computeCutList`, which
@@ -74,7 +81,7 @@ describe('docStats', () => {
     const core = doc.wires.find((w) => w.id === 'wire-1')!
     const coreLength = computeCutList(doc).find((r) => r.sourceId === 'wire-1')!.lengthMm!
     expect(coreLength).toBeGreaterThan(0)
-    const loose = docStats(doc).totalLengthMm
+    const loose = docStats(doc).totalLengthMm!
 
     // Make wire-1 a core of a cable with no specified jacket length.
     core.cableId = 'cab-1'
@@ -93,5 +100,37 @@ describe('docStats', () => {
     // while the core is still counted as a wire.
     expect(s.wires).toBe(doc.wires.length)
     expect(doc.wires.some((w) => w.id === 'wire-1')).toBe(true)
+  })
+})
+
+describe('docStats on a circuit project', () => {
+  it('has no total, rather than 0, when nothing is typed', () => {
+    const doc = demoDocument()
+    doc.drawing.type = 'circuit'
+    expect(docStats(doc).totalLengthMm).toBeNull()
+  })
+
+  it('totals what is typed', () => {
+    const doc = demoDocument()
+    doc.drawing.type = 'circuit'
+    doc.wires[0].specifiedLengthMm = 200
+    expect(docStats(doc).totalLengthMm).toBe(200)
+  })
+
+  it('is partial with some lengths typed, not with none or all', () => {
+    const doc = demoDocument()
+    doc.drawing.type = 'circuit'
+    expect(docStats(doc).partial).toBe(false)
+    doc.wires[0].specifiedLengthMm = 200
+    expect(docStats(doc).partial).toBe(true)
+    for (const w of doc.wires) w.specifiedLengthMm = 200
+    for (const c of doc.cables) c.specifiedLengthMm = 200
+    expect(docStats(doc).partial).toBe(false)
+  })
+
+  it('is never partial on a formboard, which adds nothing for an unknown length', () => {
+    const doc = demoDocument()
+    doc.cables.push({ id: 'cab-unknown', name: 'CAN-unknown', coreWireIds: [] })
+    expect(docStats(doc).partial).toBe(false)
   })
 })

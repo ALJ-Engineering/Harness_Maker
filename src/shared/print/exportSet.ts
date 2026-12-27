@@ -1,4 +1,5 @@
 import type { HarnessDocument } from '../model/schema'
+import { isCircuit } from '../model/circuitLayout'
 import { computeFormboard } from '../model/formboard'
 import { accessoryPartNumbers, primaryPartNumber } from '../model/bodyParts'
 import { faceImageKey } from '../parts/images'
@@ -90,6 +91,11 @@ export function exportBase(path: string | null): string {
   if (!path) return 'harness'
   const file = path.split(/[\\/]/).pop() ?? path
   return file.replace(/\.harness\.json$/i, '').replace(/\.[^.]+$/, '') || 'harness'
+}
+
+/** Whether "Tile on A4" applies, when it is asked for: only to a formboard on the 297 mm roll. */
+export function tilesOnA4(doc: HarnessDocument, asked: boolean): boolean {
+  return asked && !isCircuit(doc) && doc.drawing.sheet.paper === 'Plotter297'
 }
 
 /** The file name the export offers by default: `<base>-drawing-set[-A4].pdf`. */

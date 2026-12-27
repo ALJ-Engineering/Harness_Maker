@@ -13,6 +13,8 @@ export interface TopChromeProps {
   /** Pane state. One picker per VISIBLE pane, so one chip when `split` is off. */
   panes: { split: boolean; left: PaneView; right: PaneView }
   setPaneView: (side: 'left' | 'right', view: PaneView) => void
+  /** The document is a PLC schematic, so its panes can show it as one. */
+  circuit: boolean
 }
 
 /**
@@ -33,14 +35,15 @@ export function TopChrome({
   revision,
   onSearchParts,
   panes,
-  setPaneView
+  setPaneView,
+  circuit
 }: TopChromeProps): React.JSX.Element {
   return (
-    <div className="chrome chrome--top">
+    <div className={`chrome chrome--top${circuit ? ' chrome--circuit' : ''}`}>
       <div className="chrome__group">
         <span className="chip chip--file" title={dirty ? 'Unsaved changes' : undefined}>
           {dirty && <span className="chip__dirty">•</span>}
-          {fileLabel}
+          <span className="chip__name">{fileLabel}</span>
         </span>
         {revision && <span className="chip chip--rev">REV {revision}</span>}
         <button
@@ -57,9 +60,10 @@ export function TopChrome({
           view={panes.left}
           onChange={(v) => setPaneView('left', v)}
           side={panes.split ? 'Left' : undefined}
+          circuit={circuit}
         />
         {panes.split && (
-          <ViewPicker view={panes.right} onChange={(v) => setPaneView('right', v)} side="Right" />
+          <ViewPicker view={panes.right} onChange={(v) => setPaneView('right', v)} side="Right" circuit={circuit} />
         )}
       </div>
     </div>

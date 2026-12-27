@@ -5,7 +5,7 @@ import { reconcileDocument, type Repair } from '@shared/model/reconcile'
 import { LibraryCatalog } from '@shared/parts/catalog'
 import { listParts } from '../main/partsLibrary'
 import { renameWithRetry } from '../main/renameRetry'
-import type { LibraryContext } from './libraryContext'
+import { cannotOpenLibrary, listingError, type LibraryContext } from './libraryContext'
 import { repairsOnReload } from './repairs'
 
 export type { LibraryContext } from './libraryContext'
@@ -37,7 +37,10 @@ export async function saveHarness(path: string, doc: HarnessDocument): Promise<v
   }
 }
 
+/** Throws when the records cannot be listed. A folder that is not there lists as an empty one: ask first. */
 export async function openLibrary(dir: string): Promise<LibraryContext> {
   const listing = await listParts(dir)
+  const error = listingError(listing.errors)
+  if (error !== undefined) throw new Error(cannotOpenLibrary(dir, error))
   return { dir, catalog: new LibraryCatalog(listing.parts), datasheets: listing.datasheets, errors: listing.errors }
 }

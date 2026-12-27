@@ -30,12 +30,15 @@ const isBlockKind = (k: string): k is keyof typeof BLOCK_NODE_ID => k in BLOCK_N
  * - segment → formboard: the edge id; schematic: null
  * - block/text → a formboard node; the title block is part of the sheet node, so null
  * - cable/sleeving/twist → not nodes or edges in either view
+ *
+ * A PLC schematic is a picture of a page: it has none of them.
  */
 export function refFlowTarget(
   doc: HarnessDocument,
   ref: EntityRef,
   viewMode: PaneView
 ): FlowTarget | null {
+  if (viewMode === 'circuit') return null
   switch (ref.kind) {
     case 'connector':
     case 'splice':

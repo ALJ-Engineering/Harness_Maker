@@ -26,6 +26,10 @@ describe('crossViewIds — a selection in one view, highlighted in the other', (
     expect(crossViewIds(doc, new Set([shared.id]), 'formboard').size).toBe(0)
   })
 
+  it('a PLC schematic lights nothing', () => {
+    expect(crossViewIds(doc, new Set([longRoute.wireId, shared.id]), 'circuit').size).toBe(0)
+  })
+
   it('a body selection adds nothing — it is already the same node in both views', () => {
     expect(crossViewIds(doc, new Set([doc.connectors[0].id]), 'formboard').size).toBe(0)
     expect(crossViewIds(doc, new Set([doc.connectors[0].id]), 'schematic').size).toBe(0)

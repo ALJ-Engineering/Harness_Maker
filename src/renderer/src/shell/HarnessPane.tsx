@@ -32,7 +32,7 @@ import type { Rect } from '@shared/print/sheet'
 import { computeFormboard } from '@shared/model/formboard'
 import { incidentSegments, isSelfLoopSegment } from '@shared/model/topology'
 import { primaryPartNumber } from '@shared/model/bodyParts'
-import { useHarnessStore, type PaneView } from '../store'
+import { useHarnessStore, type CanvasView } from '../store'
 import {
   documentToFlow,
   parseHandleId,
@@ -77,7 +77,7 @@ const isSchematicBody = (type: string | undefined): boolean =>
 
 export interface HarnessPaneProps {
   /** Which projection this pane draws: wires-as-edges, or the 1:1 formboard. */
-  mode: PaneView
+  mode: CanvasView
   /** The harness. Electrical truth + layout overlay; edits go through the store. */
   doc: HarnessDocument
   /** Part photos, for the formboard's picture blocks and the image-drop import. */

@@ -3,7 +3,7 @@ import type { Draft } from 'immer'
 import { useHarnessStore, wiresOnBodies } from '../store'
 import { describeEndpoint } from '../flow/toFlow'
 import { SLEEVING_TYPE_LABEL, describeSleeving, sleevingRef } from '@shared/model/describe'
-import { sleevePieces } from '@shared/export/bom'
+import { conductorRef, sleevePieces, wireRefIndex } from '@shared/export/bom'
 import { strokeForColor } from '@shared/model/colors'
 import type { ThemeName } from '../useTheme'
 import { newId } from '@shared/model/ids'
@@ -38,7 +38,7 @@ import { partFromConnector, partFromFreeTerminal, partFromSplice } from '@shared
 import {
   wireLength,
   segmentLengthMm,
-  effectiveSegmentLengthMm,
+  manufacturingSegmentLengthMm,
   segmentLengthBroken,
   spanLengthMm,
   bundleLengthMm
@@ -52,6 +52,7 @@ import {
   anchorMmFromNearestEnd,
   anchorFractionFromNearestEnd
 } from '@shared/model/treatments'
+import { isCircuit } from '@shared/model/circuitLayout'
 import { LABEL_KIND_LABELS } from '@shared/model/formboard'
 import { sortedCavities, natCompare } from '@shared/model/anchors'
 import { colorName, isKnownColor } from '@shared/model/colors'
@@ -64,6 +65,17 @@ export type Selection =
   | { kind: 'sleeving'; id: string }
   | { kind: 'twist'; id: string }
   | { kind: 'label'; id: string }
+
+/**
+ * `sel`, or nothing once some of it is no longer in the document. A canvas
+ * reports that by itself; with only a PLC schematic open there is none.
+ */
+export function presentSelection(doc: HarnessDocument, sel: Selection): Selection {
+  const ids = sel.kind === 'multi' ? [...sel.nodeIds, ...sel.edgeIds] : sel.kind === 'none' ? [] : [sel.id]
+  const lists = [doc.connectors, doc.splices, doc.freeTerminals, doc.wires, doc.segments, doc.branchPoints, doc.labels]
+  const present = (id: string): boolean => lists.some((list: { id: string }[]) => list.some((e) => e.id === id))
+  return ids.every(present) ? sel : { kind: 'none' }
+}
 
 type Edit = (recipe: (d: Draft<HarnessDocument>) => void) => void
 
@@ -122,18 +134,17 @@ export function inspectorHeader(
       : { title: 'Label', subtitle: 'not found' }
   }
   if (selection.kind === 'edge') {
-    const i = doc.wires.findIndex((w) => w.id === selection.id)
-    const wire = doc.wires[i]
+    const wire = doc.wires.find((w) => w.id === selection.id)
     if (wire) {
       const stripes = wire.color.stripes?.length ? '/' + wire.color.stripes.join('/') : ''
       return {
-        title: `W${i + 1}`,
+        title: conductorRef(doc, wire) ?? 'Wire',
         subtitle: `Wire · ${wire.color.base}${stripes} ${wire.gauge.value} ${wire.gauge.unit}`
       }
     }
     const seg = doc.segments.find((s) => s.id === selection.id)
     if (seg) {
-      const len = effectiveSegmentLengthMm(doc, seg.id)
+      const len = manufacturingSegmentLengthMm(doc, seg.id)
       return { title: 'Limb', subtitle: `Segment${len == null ? '' : ` · ${Math.round(len)} mm`}` }
     }
     return { title: 'Properties', subtitle: 'not found' }
@@ -237,8 +248,10 @@ export function PropertiesPanel({
   if (selection.kind === 'none') {
     body = (
       <>
-        <p className="panel__hint">Select a connector, wire, or terminal to edit it.</p>
-        <DocumentProperties doc={doc} />
+        <p className="panel__hint">
+          Select a connector, wire, or terminal {isCircuit(doc) && 'in the Schematic or Formboard view '}to edit it.
+        </p>
+        <DocumentProperties doc={doc} library={library} />
       </>
     )
   } else if (selection.kind === 'multi') {
@@ -401,7 +414,7 @@ export function PropertiesPanel({
  *  length, its typed (manufacturing) length — the one editable field — and the
  *  wire(s) routed through it. Add/remove branch points via right-click; wire
  *  properties via the schematic. */
-function SegmentInfo({
+export function SegmentInfo({
   doc,
   seg,
   theme,
@@ -414,8 +427,11 @@ function SegmentInfo({
 }): React.JSX.Element {
   const len = segmentLengthMm(doc, seg.id)
   const broken = segmentLengthBroken(doc, seg.id)
+  // Nobody arranges the formboard of a PLC schematic, so its drawn lengths count for nothing.
+  const circuit = isCircuit(doc)
   const setSegmentLength = useHarnessStore((s) => s.setSegmentLength)
   const wireIds = doc.wireRoutes.filter((r) => r.path.includes(seg.id)).map((r) => r.wireId)
+  const numbers = wireRefIndex(doc)
   // A shared limb belongs to a bundle (syncBundles derives them) — offer its
   // loom-tape part here; the bundle has no node of its own to select.
   const bundle = doc.bundles.find((b) => b.segmentIds.includes(seg.id))
@@ -432,10 +448,15 @@ function SegmentInfo({
           step={1}
           min={0}
           minExclusive
-          placeholder="= drawn"
+          placeholder={circuit ? 'unknown' : '= drawn'}
           onCommit={(v) => setSegmentLength(seg.id, v ?? null)}
         />
       </Field>
+      {circuit && seg.specifiedLengthMm === undefined && (
+        <p className="panel__hint">
+          In a PLC schematic only typed lengths count. Until this one is typed, the length of its wires prints as a dash.
+        </p>
+      )}
       {broken && (
         <p className="panel__hint">
           Drawn length no longer matches the typed one — press an arrow beside the red label on the
@@ -449,14 +470,13 @@ function SegmentInfo({
         <table className="cavtable">
           <tbody>
             {wireIds.map((wid) => {
-              const i = doc.wires.findIndex((w) => w.id === wid)
-              const w = doc.wires[i]
+              const w = doc.wires.find((x) => x.id === wid)
               const colour = w
                 ? `${w.color.base}${w.color.stripes?.length ? '/' + w.color.stripes.join('/') : ''}`
                 : '?'
               return (
                 <tr key={wid}>
-                  <td>W{i + 1}</td>
+                  <td>{(w && conductorRef(doc, w, numbers)) ?? 'Wire'}</td>
                   <td>{w ? `${w.gauge.value} ${w.gauge.unit}` : ''}</td>
                   <td>
                     <span
@@ -519,7 +539,7 @@ const UNIT_OPTS: { value: GaugeUnit; label: string }[] = [
   { value: 'AWG', label: 'AWG' }
 ]
 
-function WireEditor({
+export function WireEditor({
   doc,
   wire,
   edit,
@@ -644,7 +664,8 @@ function WireEditor({
             value={wire.specifiedLengthMm}
             optional
             min={0}
-            placeholder="from route"
+            // In a PLC schematic the route gives a length only once all of it is typed.
+            placeholder={isCircuit(doc) && wireLength(doc, wire.id).mm === null ? 'unknown' : 'from route'}
             // Validating store action: negative / NaN / non-finite is rejected
             // outright (no write, no undo entry). 0 is legal. Empty clears it.
             onCommit={(v) => setWireLengthOverride(wire.id, v)}
@@ -1028,7 +1049,8 @@ function ConnectorEditor({
                 : 'Save this connector as a library part'
           }
           onClick={() => {
-            const p = partFromConnector(conn)
+            // Over an existing record, keep what the harness does not hold.
+            const p = partFromConnector(conn, library.byPn.get(conn.housing?.partNumber ?? ''))
             if (p) onSaveToLibrary(p)
           }}
         >

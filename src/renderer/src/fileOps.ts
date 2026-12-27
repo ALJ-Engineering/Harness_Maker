@@ -7,16 +7,20 @@ import { computeBom, computeCutList, bomToCsv, cutListToCsv } from '@shared/expo
 import { buildDrawingSet, type DrawingSetOutput } from '@shared/print/drawingSet'
 import { pageSetToHtml } from '@shared/print/html'
 import { sheetMm } from '@shared/print/sheet'
+import { isCircuit } from '@shared/model/circuitLayout'
+import type { CircuitDrawing } from '@shared/circuit/layout'
+import type { CircuitCatalog } from '@shared/circuit/units'
 import type { PartImages } from '@shared/print/picture'
 import {
   drawingSetFileName,
   exportBase,
   pdfTitle,
   skippedPictureLine,
+  tilesOnA4,
   usedPictureParts,
   withDataUris
 } from '@shared/print/exportSet'
-import type { HarnessDocument } from '@shared/model/schema'
+import type { DrawingType, HarnessDocument } from '@shared/model/schema'
 import type { PrintBranding } from '@shared/print/titleBlock'
 
 const DEFAULT_NAME = 'untitled.harness.json'
@@ -29,7 +33,8 @@ export { skippedPictureLine, usedPictureParts, withDataUris }
  * Build the whole drawing set for a PDF export — pure, no IO. The result is
  * several page sets of DIFFERENT paper sizes (the 1:1 drawing page at the
  * document's own `drawing.sheet`, the fixed sheet the formboard shows — there
- * is no per-export paper choice; document pages at A4 landscape); each becomes
+ * is no per-export paper choice — or the A3 sheets of a PLC schematic; document
+ * pages at A4 landscape); each becomes
  * one part of the IPC payload,
  * and main merges the rendered parts into one file. Also used by the export
  * dialog to show the page breakdown and the plan warnings before printing.
@@ -42,13 +47,19 @@ export { skippedPictureLine, usedPictureParts, withDataUris }
  * `branding` carries the title-block logo, read from the parts library
  * (`<library>/branding/logo.*`); empty ⇒ an empty logo cell. The app has no
  * logo of its own.
+ *
+ * `catalog` is the parts library a PLC schematic takes its symbols from; without
+ * it every device is a plain box. Give one whose layout was already computed with
+ * that layout.
  */
 export function buildExport(
-  doc: HarnessDocument,
+  given: HarnessDocument | CircuitDrawing,
   images: PartImages = {},
-  branding: PrintBranding = {}
+  branding: PrintBranding = {},
+  catalog?: CircuitCatalog
 ): DrawingSetOutput {
-  return buildDrawingSet(doc, sheetMm(doc.drawing.sheet), branding, images)
+  const { drawing } = 'connectors' in given ? given : given.doc
+  return buildDrawingSet(given, sheetMm(drawing.sheet), branding, images, catalog)
 }
 
 /**
@@ -82,15 +93,25 @@ function noteRecent(path: string): void {
   void window.api.addRecentFile(path).catch(() => {})
 }
 
+/** `useFileOps().confirmDiscard`. */
+function confirmDiscard(agreed?: HarnessDocument): HarnessDocument | null {
+  const { doc, dirty } = useHarnessStore.getState()
+  const question = `${agreed ? 'The document has changed in the meantime. ' : ''}Discard unsaved changes?`
+  return doc === agreed || !dirty || window.confirm(question) ? doc : null
+}
+
 /**
- * Make a file that main has read the open document, and note it as recent.
- * A file that is not a harness document is reported and changes nothing.
+ * Make a file that main has read the open document, in place of `agreed` (from
+ * `confirmDiscard`), and note it as recent. Reading takes time, so an edit that
+ * came after that answer is asked about first; a no keeps the document. A file
+ * that is not a harness document is reported and changes nothing.
  */
-function loadOpened(res: { path: string; content: string }): void {
+function loadOpened(res: { path: string; content: string }, agreed?: HarnessDocument): void {
   try {
     // Reconcile BEFORE the document becomes store state; the repairs then
     // surface as `repaired-on-load` notices in the DRC panel.
     const { doc, load } = loadFromText(res.content)
+    if (!confirmDiscard(agreed)) return
     useHarnessStore.getState().setDocument(doc, res.path, load)
   } catch (e) {
     window.alert(`Could not open file:\n${(e as Error).message}`)
@@ -105,6 +126,12 @@ export function baseName(path: string | null): string {
   return path.split(/[\\/]/).pop() ?? path
 }
 
+export interface ExportOptions {
+  tileA4?: boolean
+  /** Where a PLC schematic takes its symbols from. */
+  catalog?: CircuitCatalog
+}
+
 /**
  * File operations that bridge the store to the main process via window.api.
  * Reads live state with getState() so callbacks never close over stale values.
@@ -115,8 +142,18 @@ export function useFileOps(): {
   openStartup: () => Promise<void>
   save: () => Promise<void>
   saveAs: () => Promise<void>
-  newDoc: () => void
-  exportPdf: (images?: PartImages, opts?: { tileA4?: boolean }) => Promise<void>
+  /**
+   * Asks about unsaved changes. The document that may go, or null when it must
+   * stay. Nothing is asked about `agreed`: a document that may go already.
+   */
+  confirmDiscard: (agreed?: HarnessDocument) => HarnessDocument | null
+  /**
+   * An empty document in place of `agreed` (from `confirmDiscard`). An edit that
+   * came after that answer, from an agent for example, is asked about first; a no
+   * keeps the document.
+   */
+  newDoc: (type: DrawingType, agreed: HarnessDocument) => void
+  exportPdf: (images?: PartImages, opts?: ExportOptions) => Promise<void>
   exportBom: () => Promise<void>
 } {
   const saveAs = useCallback(async () => {
@@ -141,20 +178,24 @@ export function useFileOps(): {
   }, [saveAs])
 
   const open = useCallback(async () => {
-    if (useHarnessStore.getState().dirty && !window.confirm('Discard unsaved changes?')) return
+    const agreed = confirmDiscard()
+    if (!agreed) return
     const res = await window.api.openDocument()
-    if (res) loadOpened(res)
+    if (res) loadOpened(res, agreed)
   }, [])
 
   // File ▸ Open Recent ▸ <path>: Open without the dialog.
   const openRecent = useCallback(async (path: string) => {
-    if (useHarnessStore.getState().dirty && !window.confirm('Discard unsaved changes?')) return
+    const agreed = confirmDiscard()
+    if (!agreed) return
     const res = await window.api.openRecentDocument(path)
     if ('error' in res) window.alert(`Could not open file:\n${res.error}`)
-    else loadOpened(res)
+    else loadOpened(res, agreed)
   }, [])
 
-  // The file named on the command line, loaded when the window comes up.
+  // The file named on the command line, loaded when the window comes up. Nobody
+  // has agreed to anything by then, so any unsaved work is asked about: an agent
+  // can edit the start document while the file is read.
   const openStartup = useCallback(async () => {
     const res = await window.api.openStartupDocument()
     if (!res) return
@@ -162,25 +203,25 @@ export function useFileOps(): {
     else loadOpened(res)
   }, [])
 
-  const newDoc = useCallback(() => {
-    const { dirty, newDocument } = useHarnessStore.getState()
-    if (dirty && !window.confirm('Discard unsaved changes?')) return
-    newDocument()
+  // File ▸ New: `confirmDiscard`, then the shell asks for the type (`NewDialog`), then this.
+  const newDoc = useCallback((type: DrawingType, agreed: HarnessDocument) => {
+    if (confirmDiscard(agreed)) useHarnessStore.getState().newDocument(type)
   }, [])
 
-  const exportPdf = useCallback(async (images: PartImages = {}, opts: { tileA4?: boolean } = {}) => {
+  const exportPdf = useCallback(async (images: PartImages = {}, opts: ExportOptions = {}) => {
     const { doc, filePath } = useHarnessStore.getState()
     const base = exportBase(filePath)
     // "Tile on A4" is offered for the 297 mm roll only; main cuts the drawing part.
-    const tileA4 = !!opts.tileA4 && doc.drawing.sheet.paper === 'Plotter297'
+    const tileA4 = tilesOnA4(doc, !!opts.tileA4)
     // Pagination happens inside the try as well: a builder throwing on an odd
     // document must surface as the same alert, not an unhandled rejection.
     try {
       // Only the parts this document actually shows are read back as data URIs;
-      // a shared library can hold hundreds of photos.
+      // a shared library can hold hundreds of photos. A PLC schematic shows none.
+      const pictured = isCircuit(doc) ? [] : usedPictureParts(doc, images)
       const dataUrls = Object.fromEntries(
         await Promise.all(
-          usedPictureParts(doc, images).map(
+          pictured.map(
             async (pn) => [pn, await window.api.partsImageDataUrl(pn)] as const
           )
         )
@@ -189,10 +230,11 @@ export function useFileOps(): {
         .filter(([, url]) => !url)
         .map(([pn]) => pn)
       const logo = await window.api.libraryLogoDataUrl()
-      const out = buildExport(doc, withDataUris(images, dataUrls), { logoDataUri: logo ?? undefined })
+      const out = buildExport(doc, withDataUris(images, dataUrls), { logoDataUri: logo ?? undefined }, opts.catalog)
+      if (out.empty !== null) throw new Error(out.empty)
       const title = pdfTitle(doc, base)
       const written = await window.api.exportPdf({
-        // Part 0 is the 1:1 drawing page (`DrawingSetOutput.parts`).
+        // Part 0 is the drawing (`DrawingSetOutput.parts`).
         parts: out.parts.map((p, i) => ({
           html: pageSetToHtml(p, title),
           widthMm: p.sheet.wMm,
@@ -227,5 +269,5 @@ export function useFileOps(): {
     if (written) window.alert(`Exported:\n${written.join('\n')}`)
   }, [])
 
-  return { open, openRecent, openStartup, save, saveAs, newDoc, exportPdf, exportBom }
+  return { open, openRecent, openStartup, save, saveAs, confirmDiscard, newDoc, exportPdf, exportBom }
 }

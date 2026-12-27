@@ -4,7 +4,7 @@ import { LIBRARY_SUBDIRS } from './settings'
 import { importImage, readHeader, resolveForPart } from './partsImages'
 import { renameWithRetry } from './renameRetry'
 import { FACE_SUFFIX, sanitisePartNumber } from '../shared/parts/images'
-import { parseLibraryPart, serializeLibraryPart, type LibraryPart } from '../shared/parts/librarySchema'
+import { circuitErrors, parseLibraryPart, serializeLibraryPart, type LibraryPart } from '../shared/parts/librarySchema'
 
 /**
  * The parts library on disk: `<dir>/parts/<stem>.json`, `<dir>/images/<stem>.*`
@@ -93,12 +93,20 @@ export async function readPart(dir: string, partNumber: string): Promise<Library
  * picture/datasheet too). Guard by reading whatever is already at the target
  * stem: overwriting the SAME part number is the normal edit-and-save path and
  * must keep working; a DIFFERENT part number at that stem is refused outright.
+ * So is a `circuit` block with an error: the parser would drop the symbol
+ * without a word, and the folder is shared.
  */
 export async function writePart(dir: string, part: LibraryPart): Promise<void> {
   const text = serializeLibraryPart(part)
   const stem = stemOf(part.partNumber)
   const r = parseLibraryPart(text, stem)
   if ('error' in r) throw new Error(r.error)
+  const symbols = part.connector ? circuitErrors(part.connector.circuit, part.connector.cavities.map((c) => c.position)) : []
+  if (symbols.length)
+    throw new Error(
+      `Not saved, as the PLC schematic symbols of this part would no longer fit: ${symbols.join('; ')}. ` +
+        'Each symbol needs its cavities, by the same names. To rename or remove one, edit the record in the parts library: there the symbols follow.'
+    )
   const partsDir = await writableSubdir(dir, LIBRARY_SUBDIRS.parts)
   const target = join(partsDir, `${stem}.json`)
   const existingText = await readFile(target, 'utf-8').catch(() => null)
