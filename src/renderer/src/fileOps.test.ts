@@ -106,8 +106,10 @@ function fileOps(): ReturnType<typeof useFileOps> {
   return ops!
 }
 
+const s = () => useHarnessStore.getState()
+const rename = (to: string): void => s().applyEdit((d) => void (d.connectors[0].designator = to))
+
 describe('File, New', () => {
-  const s = () => useHarnessStore.getState()
   const confirm = vi.fn<(question: string) => boolean>()
   beforeEach(() => {
     confirm.mockReset().mockReturnValue(true)
@@ -115,7 +117,6 @@ describe('File, New', () => {
     s().setDocument(demoDocument(), '/x/m.harness.json', undefined, { pinSheetOrigin: false })
   })
   afterEach(() => vi.unstubAllGlobals())
-  const rename = (to: string): void => s().applyEdit((d) => void (d.connectors[0].designator = to))
   /** File, New and then a type; `meanwhile` happens while the dialog asks for it. */
   const startNew = (meanwhile = (): void => {}): void => {
     const { confirmDiscard, newDoc } = fileOps()
@@ -165,6 +166,133 @@ describe('File, New', () => {
     })
     expect(confirm).not.toHaveBeenCalled()
     expect(s().doc.connectors).toEqual([])
+  })
+})
+
+describe('opening a file', () => {
+  const CHANGED = 'The document has changed in the meantime. Discard unsaved changes?'
+  const confirm = vi.fn<(question: string) => boolean>()
+  const alert = vi.fn()
+  const addRecentFile = vi.fn((_: string) => Promise.resolve())
+  /** What main answers, after what happened while it was asked. */
+  let answer: { path: string; content: string } | null
+  let meanwhile: () => void
+  const main = () => {
+    meanwhile()
+    return Promise.resolve(answer)
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    confirm.mockReset().mockReturnValue(true)
+    const other = demoDocument()
+    other.connectors[0].designator = 'B1'
+    answer = { path: '/x/other.harness.json', content: serializeDocument(other) }
+    meanwhile = () => {}
+    const api = { openDocument: main, openRecentDocument: main, openStartupDocument: main, addRecentFile }
+    vi.stubGlobal('window', { api, alert, confirm })
+    s().setDocument(demoDocument(), '/x/m.harness.json', undefined, { pinSheetOrigin: false })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  /** The file and the designator that tell which document is open. */
+  const shown = () => [s().filePath, s().doc.connectors[0].designator]
+  const OTHER = ['/x/other.harness.json', 'B1']
+
+  describe.each([
+    ['File, Open', () => fileOps().open()],
+    ['File, Open Recent', () => fileOps().openRecent('/x/other.harness.json')]
+  ])('%s', (_, open) => {
+    it('asks nothing about a saved document', async () => {
+      await open()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(shown()).toEqual(OTHER)
+      expect(addRecentFile.mock.calls).toEqual([['/x/other.harness.json']])
+    })
+
+    it('asks once about unsaved work, and not again when the file is there', async () => {
+      rename('A9')
+      await open()
+      expect(confirm.mock.calls).toEqual([['Discard unsaved changes?']])
+      expect(shown()).toEqual(OTHER)
+    })
+
+    it('goes no further after a no', async () => {
+      rename('A9')
+      confirm.mockReturnValue(false)
+      meanwhile = () => expect.unreachable()
+      await open()
+      expect(shown()).toEqual(['/x/m.harness.json', 'A9'])
+    })
+
+    it('asks about an edit that came in the meantime, and a no keeps it', async () => {
+      confirm.mockReturnValue(false)
+      meanwhile = () => rename('A9')
+      await open()
+      expect(confirm.mock.calls).toEqual([[CHANGED]])
+      expect([...shown(), s().dirty, s().past.length]).toEqual(['/x/m.harness.json', 'A9', true, 1])
+      expect(addRecentFile).not.toHaveBeenCalled()
+    })
+
+    it('asks again about an edit that came after a yes, and a second yes opens the file', async () => {
+      rename('A9')
+      meanwhile = () => rename('A10')
+      await open()
+      expect(confirm.mock.calls).toEqual([['Discard unsaved changes?'], [CHANGED]])
+      expect(shown()).toEqual(OTHER)
+    })
+
+    it('has nothing to ask when that edit is saved by then', async () => {
+      meanwhile = () => {
+        rename('A9')
+        s().markSaved('/x/m.harness.json')
+      }
+      await open()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(shown()).toEqual(OTHER)
+    })
+
+    it('reports a file that is no harness document, and asks nothing about the edit it leaves alone', async () => {
+      answer!.content = 'not json'
+      meanwhile = () => rename('A9')
+      await open()
+      expect(alert).toHaveBeenCalledOnce()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(shown()).toEqual(['/x/m.harness.json', 'A9'])
+    })
+  })
+
+  it('changes nothing when the dialog is cancelled', async () => {
+    rename('A9')
+    const { doc, past } = s()
+    answer = null
+    await fileOps().open()
+    expect(confirm.mock.calls).toEqual([['Discard unsaved changes?']])
+    expect([s().doc, s().past, s().dirty]).toEqual([doc, past, true])
+
+    meanwhile = () => rename('A10')
+    await fileOps().open()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect([...shown(), s().past.length]).toEqual(['/x/m.harness.json', 'A10', 2])
+  })
+
+  describe('the file given at start', () => {
+    it('opens with no question over the document the program starts with', async () => {
+      await fileOps().openStartup()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(shown()).toEqual(OTHER)
+    })
+
+    it('asks about an edit that came while it was read: a no keeps it, a yes opens the file', async () => {
+      confirm.mockReturnValue(false)
+      meanwhile = () => rename('A9')
+      await fileOps().openStartup()
+      expect(confirm.mock.calls).toEqual([['Discard unsaved changes?']])
+      expect([...shown(), s().dirty, s().past.length]).toEqual(['/x/m.harness.json', 'A9', true, 1])
+      expect(addRecentFile).not.toHaveBeenCalled()
+
+      confirm.mockReturnValue(true)
+      await fileOps().openStartup()
+      expect(shown()).toEqual(OTHER)
+    })
   })
 })
 

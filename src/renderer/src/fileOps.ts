@@ -93,15 +93,25 @@ function noteRecent(path: string): void {
   void window.api.addRecentFile(path).catch(() => {})
 }
 
+/** `useFileOps().confirmDiscard`. */
+function confirmDiscard(agreed?: HarnessDocument): HarnessDocument | null {
+  const { doc, dirty } = useHarnessStore.getState()
+  const question = `${agreed ? 'The document has changed in the meantime. ' : ''}Discard unsaved changes?`
+  return doc === agreed || !dirty || window.confirm(question) ? doc : null
+}
+
 /**
- * Make a file that main has read the open document, and note it as recent.
- * A file that is not a harness document is reported and changes nothing.
+ * Make a file that main has read the open document, in place of `agreed` (from
+ * `confirmDiscard`), and note it as recent. Reading takes time, so an edit that
+ * came after that answer is asked about first; a no keeps the document. A file
+ * that is not a harness document is reported and changes nothing.
  */
-function loadOpened(res: { path: string; content: string }): void {
+function loadOpened(res: { path: string; content: string }, agreed?: HarnessDocument): void {
   try {
     // Reconcile BEFORE the document becomes store state; the repairs then
     // surface as `repaired-on-load` notices in the DRC panel.
     const { doc, load } = loadFromText(res.content)
+    if (!confirmDiscard(agreed)) return
     useHarnessStore.getState().setDocument(doc, res.path, load)
   } catch (e) {
     window.alert(`Could not open file:\n${(e as Error).message}`)
@@ -167,27 +177,25 @@ export function useFileOps(): {
     noteRecent(written)
   }, [saveAs])
 
-  const confirmDiscard = useCallback((agreed?: HarnessDocument) => {
-    const { doc, dirty } = useHarnessStore.getState()
-    const question = `${agreed ? 'The document has changed in the meantime. ' : ''}Discard unsaved changes?`
-    return doc === agreed || !dirty || window.confirm(question) ? doc : null
-  }, [])
-
   const open = useCallback(async () => {
-    if (!confirmDiscard()) return
+    const agreed = confirmDiscard()
+    if (!agreed) return
     const res = await window.api.openDocument()
-    if (res) loadOpened(res)
-  }, [confirmDiscard])
+    if (res) loadOpened(res, agreed)
+  }, [])
 
   // File ▸ Open Recent ▸ <path>: Open without the dialog.
   const openRecent = useCallback(async (path: string) => {
-    if (!confirmDiscard()) return
+    const agreed = confirmDiscard()
+    if (!agreed) return
     const res = await window.api.openRecentDocument(path)
     if ('error' in res) window.alert(`Could not open file:\n${res.error}`)
-    else loadOpened(res)
-  }, [confirmDiscard])
+    else loadOpened(res, agreed)
+  }, [])
 
-  // The file named on the command line, loaded when the window comes up.
+  // The file named on the command line, loaded when the window comes up. Nobody
+  // has agreed to anything by then, so any unsaved work is asked about: an agent
+  // can edit the start document while the file is read.
   const openStartup = useCallback(async () => {
     const res = await window.api.openStartupDocument()
     if (!res) return
@@ -198,7 +206,7 @@ export function useFileOps(): {
   // File ▸ New: `confirmDiscard`, then the shell asks for the type (`NewDialog`), then this.
   const newDoc = useCallback((type: DrawingType, agreed: HarnessDocument) => {
     if (confirmDiscard(agreed)) useHarnessStore.getState().newDocument(type)
-  }, [confirmDiscard])
+  }, [])
 
   const exportPdf = useCallback(async (images: PartImages = {}, opts: ExportOptions = {}) => {
     const { doc, filePath } = useHarnessStore.getState()
